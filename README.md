@@ -20,13 +20,13 @@
 
 ## 旧版、问题与历史
 
-旧 Python 的 `src/`、config、mod、根 dist 及用户资产仍保留，未因文档整理删除或退役功能。它们不参与当前原生链；旧安装、界面和更新方法只供核对旧版：[原使用说明](https://github.com/livehtworks/wvd/blob/e5ad8f554892c643881d607ed2ab876596683a66/README.md)、[上游同步说明](https://github.com/livehtworks/wvd/blob/e5ad8f554892c643881d607ed2ab876596683a66/docs/upstream-sync-2.8.7.md)。不要把旧版本、PID、安装位置或操作指令用于当前服务。
+旧 Python 的 `src/`、config、mod、根 dist 及用户资产仍保留，不参与当前原生链。旧使用、同步和迁移说明只供历史核对，不把其中版本、PID、安装位置或操作指令用于当前服务。
 
 提交保存代码和已提交文档的历史；[GitHub Issues](https://github.com/livehtworks/wvd/issues) 用于问题讨论和跟踪。已有 #1–#10 的内容包含旧 Python 和早期原生阶段问题，不是今天的验收结论；不能仅凭旧正文将问题判为仍存在或已关闭。当前未结事实只在项目状态维护，不再逐次新增本地事故报告或另一套工作包。
 
-已结束过程按需查 [事故与运行报告的 Git 历史](https://github.com/livehtworks/wvd/tree/e5ad8f554892c643881d607ed2ab876596683a66/docs/reviews)、[工程历史摘要](https://github.com/livehtworks/wvd/blob/e5ad8f554892c643881d607ed2ab876596683a66/docs/history/engineering-summary.md)。更早阶段在 [f4bc8f9 的文档](https://github.com/livehtworks/wvd/tree/f4bc8f9e0d94035d1ed906516b7e37c30378581c/docs)。本地可用 `git log --all -- <原路径>` 和 `git show <提交>:<原路径>` 查原文；无需在工作目录另存一套历史树。Git 能恢复已提交文本，不能替代未入库的用户数据、原帧、配置或设备备份。
+已结束的使用说明、迁移、审计和验收过程统一从 [Git 历史快照](https://github.com/livehtworks/wvd/tree/e5ad8f554892c643881d607ed2ab876596683a66)查询，不再按每份旧报告另列入口。按原路径查看 README、docs 或 validation；更早版本可用 `git log --all -- <原路径>` 和 `git show <提交>:<原路径>` 追溯。仍未解决的问题在项目状态保留直接证据链接。Git 能恢复已提交文本，不能替代未入库的用户数据、原帧、配置或设备备份。
 
-测试实际读取的两份迁移基线、素材来源、未解故障证据及恢复材料保留原位，具体用途见数据与接口和项目状态。旧 Maa 选型探针、脚本和合成输入已退出工作目录：其内部互相引用不构成当前用途，当前原生构建和测试均不调用它们。[原验证记录](https://github.com/livehtworks/wvd/tree/e5ad8f554892c643881d607ed2ab876596683a66/validation/maafw-windows-20260913)仍为 NO_GO，未验项不改为通过；本地只保留[失败内存原始样本](validation/maafw-windows-20260913/reports/memory_samples.json)及原许可证。[堆分析器说明](next/tools/heap_analyzer/README.md)维护当前分析工具的输入输出合同。`CHANGES_LOG.md` 仍被旧发布工作流复制，保留为旧版工具依赖，不是当前产品更新说明；本轮不修改或执行该工作流。
+测试实际读取的两份迁移基线、素材来源、未解故障证据及恢复材料保留原位，具体用途见数据与接口和项目状态。旧 Maa 选型探针、脚本和合成输入已退出工作目录：其内部互相引用不构成当前用途，当前原生构建和测试均不调用它们。2026-09-13 原验证结论仍为 NO_GO（原文见上述快照的 `validation/maafw-windows-20260913`），未验项不改为通过；本地只保留[失败内存原始样本](validation/maafw-windows-20260913/reports/memory_samples.json)及原许可证。[堆分析器说明](next/tools/heap_analyzer/README.md)维护当前分析工具的输入输出合同。`CHANGES_LOG.md` 仍被旧发布工作流复制，保留为旧版工具依赖，不是当前产品更新说明；本轮不修改或执行该工作流。
 
 ## 来源与许可证
 

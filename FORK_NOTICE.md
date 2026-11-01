@@ -18,7 +18,7 @@
 
 具体改动记录见：
 
-- [本地稳定性与性能优化记录](https://github.com/livehtworks/wvd/blob/e5ad8f554892c643881d607ed2ab876596683a66/docs/local-stability-and-performance-notes.md)
+- [项目入口中的历史查询](README.md#旧版问题与历史)（旧记录原路径：`docs/local-stability-and-performance-notes.md`）
 
 ## 与上游项目的关系
 

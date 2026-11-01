@@ -1,6 +1,6 @@
 # 执行注意项
 
-本页只保留可重复遇到的工具和环境问题。业务规则见[核心约束](../next/docs/core-contracts.md)，正常命令见[运行与交付](../next/docs/windows-functional-delivery.md)。旧 PID、测试次数和临时目录不作为操作参数；历史过程见[主题摘要](https://github.com/livehtworks/wvd/blob/e5ad8f554892c643881d607ed2ab876596683a66/docs/history/engineering-summary.md)。
+本页只保留可重复遇到的工具和环境问题。业务规则见[核心约束](../next/docs/core-contracts.md)，正常命令见[运行与交付](../next/docs/windows-functional-delivery.md)。旧 PID、测试次数和临时目录不作为操作参数；已结束的过程从项目入口的 Git 历史快照查询。
 
 ## Shell、路径与输出
 
