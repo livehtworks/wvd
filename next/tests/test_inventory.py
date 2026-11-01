@@ -19,6 +19,15 @@ def baseline(path):
     )
 
 
+def argument_ast(arguments):
+    # Scanner.expr uses ast.unparse: quote spelling is not stable between Python
+    # versions. Parse only, never evaluate. Wrapping a call also preserves *args.
+    call = ast.parse("_recorded(" + ", ".join(arguments) + ")", mode="eval").body
+    if not isinstance(call, ast.Call) or call.keywords or len(call.args) != len(arguments):
+        raise ValueError("inventory arguments must be positional expressions")
+    return tuple(ast.dump(arg, include_attributes=False) for arg in call.args)
+
+
 class InventoryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -34,6 +43,36 @@ class InventoryTests(unittest.TestCase):
 
     def rows(self, kind):
         return [r for r in self.items if r["kind"] == kind]
+
+    def assert_review_metadata_equal(self, before, after):
+        # Every non-expression field (including source hashes, call order,
+        # locations, caller, resolution and targets) remains an exact comparison.
+        def metadata(report):
+            return {
+                **{k: v for k, v in report.items() if k not in {"items", "calls"}},
+                "calls": [
+                    {**call, "arguments": argument_ast(call["arguments"])}
+                    for call in report["calls"]
+                ],
+            }
+
+        self.assertEqual(metadata(before), metadata(after))
+        # Equal snapshots could both be wrong. Independently bind every recorded
+        # argument to the fixed Git source AST, without using the inventory scanner.
+        expected = [
+            (file, node.lineno, ast.unparse(node.func),
+             tuple(ast.dump(arg, include_attributes=False) for arg in node.args))
+            for file, tree in self.trees.items()
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+        ]
+        for report in (before, after):
+            actual = [
+                (call["file"], call["line"], call["callee_expression"],
+                 argument_ast(call["arguments"]))
+                for call in report["calls"]
+            ]
+            self.assertCountEqual(actual, expected)
 
     def test_all_functions_branches_and_lambdas(self):
         for kind, types in (
@@ -366,10 +405,7 @@ class InventoryTests(unittest.TestCase):
             )
 
         before = read_review("next/docs/migration/feature_inventory.json")
-        self.assertEqual(
-            {k: v for k, v in before.items() if k != "items"},
-            {k: v for k, v in self.report.items() if k != "items"},
-        )
+        self.assert_review_metadata_equal(before, self.report)
         old_rows = {r["id"]: r for r in before["items"]}
         new_rows = {r["id"]: r for r in self.items}
         self.assertEqual(old_rows.keys(), new_rows.keys())
@@ -413,10 +449,58 @@ class InventoryTests(unittest.TestCase):
             sum(r["status"] == "DYNAMIC_REVIEW" for r in assets["references"]), 44
         )
 
-    def test_production_sources_unchanged(self):
+    def test_review_comparison_rejects_real_call_changes(self):
+        with self.assertRaises(ValueError):
+            argument_ast(["first, second"])
+        with self.assertRaises(ValueError):
+            argument_ast(["named=value"])
+        index = next(
+            i for i, call in enumerate(self.report["calls"])
+            if call["file"] == "src/script.py" and call["line"] == 1391
+            and call["callee_expression"] == "SaveImage"
+        )
+        original = self.report["calls"][index]
+        expression = original["arguments"][1]
+        mutations = {
+            "literal": expression.replace("debug_", "other_"),
+            "operator": expression.replace("[:-3]", "[:+3]"),
+            "value": expression.replace("reason", "different_reason"),
+            "conversion": expression.replace("{reason}", "{reason!r}"),
+            "format": expression.replace("%H%M%S.%f", "%H%M%S"),
+        }
+        rows = []
+        for name, expression_changed in mutations.items():
+            self.assertNotEqual(expression_changed, expression, name)
+            arguments = list(original["arguments"])
+            arguments[1] = expression_changed
+            rows.append((name, {**original, "arguments": arguments}))
+        rows.extend([
+            ("argument-order", {**original, "arguments": list(reversed(original["arguments"]))}),
+            ("argument-count", {**original, "arguments": original["arguments"] + ["None"]}),
+            ("callee", {**original, "callee_expression": "OtherImage"}),
+            ("source-line", {**original, "line": original["line"] + 1}),
+        ])
+        for name, row in rows:
+            changed = {**self.report, "calls": list(self.report["calls"])}
+            changed["calls"][index] = row
+            with self.subTest(mutation=name):
+                with self.assertRaises(AssertionError):
+                    self.assert_review_metadata_equal(self.report, changed)
+                # Even the same corruption in both snapshots must fail against Git.
+                with self.assertRaises(AssertionError):
+                    self.assert_review_metadata_equal(changed, changed)
+
+    def test_historical_source_hashes_unchanged(self):
         self.assertEqual(self.report["working_source_differences"], [])
         for file, digest in self.report["source_hashes"].items():
             self.assertEqual(hashlib.sha256(baseline(file)).hexdigest(), digest)
+
+    def test_production_sources_unchanged(self):
+        # These two operation records are historical documentation, not production
+        # inputs. Their original bytes remain checked above; current docs may evolve.
+        documentation = {"CHANGES_LOG.md", "FORK_NOTICE.md"}
+        self.assertTrue(documentation <= self.report["source_hashes"].keys())
+        for file in self.report["source_hashes"].keys() - documentation:
             # bat 的工作树是 CRLF，历史变更记录也有混合换行；按 Git 的原有过滤规则
             # 核对完整 blob，不能把 Windows checkout 换行当成代码被修改。
             expected = subprocess.check_output(
