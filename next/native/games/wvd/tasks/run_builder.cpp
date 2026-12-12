@@ -25,12 +25,16 @@
 namespace wvd::games::tasks {
 using namespace std::chrono_literals;
 
+bool is_bounty_cycle(const std::string &id) {
+    return id == "Scorpionesses" || id == "Scorpionesses_plus_6_hands" || id == "jier" || id == "GiantBounty";
+}
+
 CompiledWorkflow build_task_workflow(const WvdQuestDefinition &task, const J &values,
     const std::set<std::string> &images, const BountyBuilder &bounty, const std::string &locale) {
     const auto &id = task.id;
     const auto plan = WvdTaskPlan::parse(task, locale);
     if (task.type == "dungeon") return dungeon_iteration(plan, values, images);
-    if (id == "Scorpionesses" || id == "Scorpionesses_plus_6_hands" || id == "jier" || id == "GiantBounty") {
+    if (is_bounty_cycle(id)) {
         if (!bounty) throw std::runtime_error("BOUNTY_PUBLIC_LIBRARY_MISSING");
         return bounty(task, values, images);
     }
@@ -52,12 +56,24 @@ CompiledWorkflow build_task_workflow(const WvdQuestDefinition &task, const J &va
 
 std::size_t task_unit_count(const std::string &id, const J &values) {
     if (id == "Scorpionesses_plus_6_hands") return 4;
-    if (id == "Scorpionesses" || id == "jier" || id == "GiantBounty") return 3;
+    if (is_bounty_cycle(id)) return 3;
     if (id == "SSC-goldenchest" || id == "sandman" || id == "manualSepDemon") return 2;
     if (id == "LBC-oneGorgon") return values.at("ACTIVE_REST").get<bool>() ? 3 : 2;
     if (id == "repelEnemyForces") return quests::RepelForces::rounds(values) + 2;
     if (id == "lovesleep") return quests::SleepVisits::units;
     return 1;
+}
+
+bool task_cycle_settled(const std::string &id, const J &values, std::uint64_t units, const J &business) {
+    // 一轮以装配时冻结的完整任务为准，不按战斗、宝箱或单个检查点累计。
+    if (units == 0 || units != task_unit_count(id, values) || handoff_has_unconfirmed_effect(business))
+        return false;
+    for (const auto *key : {"pending_combat", "pending_chest", "chest_search_unknown",
+             "revival_pending", "death_prompt_pending", "healing_delivery_unknown"})
+        if (business.value(key, true)) return false;
+    if (!is_bounty_cycle(id)) return true;
+    const auto &cycle = business.at("bounty_cycle");
+    return cycle.value("completed_cycles", 0) == 1 && cycle.value("reports_remaining", -1) == 0;
 }
 
 std::function<std::optional<devices::LifecyclePlan>(const contracts::SessionResult &,

@@ -41,14 +41,17 @@ async function fixture(page: Page) {
     if (key === 'GET /api/v1/profile') return route.fulfill({ json: copy(state.profile) });
     if (key === 'GET /api/v1/catalog') return route.fulfill({ json: { profile_save_sections: saveSections, tasks: [
       { id: 'Scorpionesses', name: '蝎女', category: '副本', type: 'dungeon' }, { id: 'B', name: '任务B', category: '副本', type: 'dungeon' },
+      { id: 'DH-7f-auto', name: '深雪R7自动箱', category: '副本', type: 'dungeon' },
       { id: 'C', name: '任务C', category: '副本' }, { id: 'Temple', name: '炉壶灵庙', category: '日常' }],
       task_categories: [{ value: '副本', label: '副本' }], chest_openers: [{ value: 0, label: '随机' }],
       node_types: [{ type: 'end', label: '结束', defaults: { outcome: 'success' } }], skill_levels: [{ value: 7, label: '7' }] } });
     if (key === 'GET /api/v1/workflows') return route.fulfill({ json: { workflows: [state.flow] } });
     if (key === 'GET /api/v1/workflows/closure-flow') return route.fulfill({ json: state.flow });
+    if (key === 'GET /api/v1/runs/current/events/0') return route.fulfill({ json: {
+      instance_id: 'isolated-fixture', run_id: state.run.run_id ?? 0, last_seq: 0, head_seq: 0, resync_required: false, events: [] } });
     if (key === 'GET /api/v1/runs/current') {
       state.runFlight++; state.peakRun = Math.max(state.peakRun, state.runFlight);
-      const frozen = copy(state.run), fail = state.failRun;
+      const frozen = { instance_id: 'isolated-fixture', run_id: 0, ...copy(state.run) }, fail = state.failRun;
       try { if (state.holdRun) await state.holdRun(); if (fail) await route.abort('failed'); else await route.fulfill({ json: frozen }); }
       finally { state.runFlight--; }
       return;
@@ -68,6 +71,41 @@ async function fixture(page: Page) {
 }
 const deferred = () => { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done; }); return { promise, resolve }; };
 async function home(page: Page) { await page.goto('/'); await expect(page.getByRole('button', { name: '开始任务', exact: true })).toBeEnabled(); }
+
+test('全局循环：切换任务和刷新保留设置，深雪支持指定次数和一直循环', async ({ page }) => {
+  const f = await fixture(page);
+  f.state.handlers.set('POST /api/v1/runs/start', async (route, body) => {
+    await route.fulfill({ json: { accepted: true, request_id: body.request_id } });
+  });
+  await home(page);
+  const count = page.getByLabel('循环次数', { exact: true });
+  const mode = page.getByRole('combobox', { name: '循环模式', exact: true });
+  const start = page.getByRole('button', { name: '开始任务', exact: true });
+  await expect(count).toHaveValue('1');
+  await count.fill('7');
+  f.state.profile.profile.FARM_TARGET = 'DH-7f-auto';
+  f.state.profile.profile.FARM_TARGET_TEXT = '深雪R7自动箱';
+  await page.reload();
+  await expect(count).toHaveValue('7');
+  await count.fill('0'); await start.click();
+  await expect(page.getByRole('alert')).toContainText('循环次数必须');
+  expect(f.writes).toHaveLength(0);
+  await count.fill('7'); await start.click();
+  await expect.poll(() => f.writes.length).toBe(1);
+  expect(f.writes[0].body).toMatchObject({ task_id: 'DH-7f-auto', repeat: true, repeat_count: 7 });
+  await mode.selectOption('forever'); await expect(count).toBeHidden();
+  await page.reload(); await expect(mode).toHaveValue('forever');
+  await start.click(); await expect.poll(() => f.writes.length).toBe(2);
+  expect(f.writes[1].body).toMatchObject({ task_id: 'DH-7f-auto', repeat: true });
+  expect(f.writes[1].body).not.toHaveProperty('repeat_count');
+  await mode.selectOption('count'); await expect(count).toHaveValue('7');
+  f.state.run = { state: 'Completed', quiescent: true, repeat: {
+    active: true, state: 'waiting', completed_cycles: 1, target_cycles: 7 } };
+  await page.getByRole('button', { name: '刷新运行状态' }).click();
+  await expect(page.getByLabel('当前运行会话')).toContainText('已完成 1 / 7 轮');
+  await expect(start).toBeDisabled(); await expect(count).toBeDisabled();
+  expect(f.violations).toEqual([]);
+});
 
 test('UI-布局：五视口、三页签、首屏动作、停止与截图焦点', async ({ page }, info) => {
   const f = await fixture(page); f.state.screenshot = true;
@@ -91,7 +129,7 @@ test('UI-布局：五视口、三页签、首屏动作、停止与截图焦点',
     await page.getByRole('button', { name: '查看已有截图' }).click();
     await expect(page.locator('dialog[open]')).toBeVisible();
     const stop = page.getByRole('button', { name: '停止', exact: true }); await stop.focus(); await expect(stop).toBeFocused();
-    await page.locator('dialog button').focus(); await page.keyboard.press('Escape');
+    await page.locator('dialog[open]').getByRole('button', { name: '关闭', exact: true }).focus(); await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: '查看已有截图' })).toBeFocused();
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     const box = await stop.boundingBox(); expect(box!.y).toBeGreaterThanOrEqual(0); expect(box!.y + box!.height).toBeLessThanOrEqual(height);

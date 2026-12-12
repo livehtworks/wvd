@@ -1230,11 +1230,6 @@ Application::J Application::start_task(const J &request) {
         const auto count = request.at("repeat_count").get<std::int64_t>();
         require(count >= 1 && count <= 1000000, "REPEAT_COUNT_INVALID");
     }
-    // 两条单目标悬赏共用三段业务结算与清理契约。
-    if (request.value("repeat", false))
-        require(request.value("task_id", stored.at("values").value("FARM_TARGET", "")) == "Scorpionesses" ||
-                request.value("task_id", stored.at("values").value("FARM_TARGET", "")) == "GiantBounty",
-                "REPEAT_TASK_UNSUPPORTED");
     if (request.contains("profile_revision"))
         require(request.at("profile_revision") == stored.at("revision"), "PROFILE_REVISION_MISMATCH");
     return queue_run("start_task", frozen,
@@ -1775,9 +1770,7 @@ runtime::NativeRunDefinition Application::assemble_task(const J &request, const 
         return games::wvd_operation_factory(dynamic_cast<games::WvdRunState &>(base),
             std::move(event), std::move(checkpoint));
     };
-    definition.recovery = games::tasks::recovery_policy(lifecycle,
-        task.id == "GiantBounty" || task.id == "Scorpionesses" ||
-        task.id == "Scorpionesses_plus_6_hands" || task.id == "jier");
+    definition.recovery = games::tasks::recovery_policy(lifecycle, games::tasks::is_bounty_cycle(task.id));
     if (handoff_source.is_object()) {
         definition.handoff_ready = [source = handoff_source](
             const contracts::SessionResult &last, const contracts::BusinessRunState &state) {
@@ -1954,8 +1947,10 @@ void Application::watch_task_session(const J &request, const J &stored, J source
                         throw std::runtime_error(snapshot->reason.empty() ? "REPEAT_CYCLE_NOT_COMPLETED" : snapshot->reason);
                     // 点击前上下文失效会被记录为拒绝，但没有发送输入，执行器可重新观察。
                     // 是否续轮由最终业务/清理回执决定，不能因这种已恢复的拒绝再终止成功轮。
-                    require(clean_repeat_cycle(snapshot->state == contracts::RunState::Completed,
-                        snapshot->completed_business_units,snapshot->details_complete,snapshot->secondary_errors,business),
+                    const auto task = request.value("task_id", source_values.value("FARM_TARGET", ""));
+                    require(!task.empty() && snapshot->unresolved_inputs.empty() &&
+                        complete_cycle_details(snapshot->details_complete, snapshot->secondary_errors) &&
+                        games::tasks::task_cycle_settled(task, source_values, snapshot->completed_business_units, business),
                         "REPEAT_CYCLE_NOT_CLEAN");
                     ++completed;
                     bool batch_complete=false;
@@ -1963,7 +1958,7 @@ void Application::watch_task_session(const J &request, const J &stored, J source
                         std::lock_guard lock(mutex_);
                         repeat_status_["completed_cycles"] = completed;
                         repeat_status_["state"] = "waiting";
-                        // 一轮只有三段结算及静止回执全部通过才计数，失败尝试不消费目标轮数。
+                        // 完整任务结算并静止后才计一轮，失败尝试不消费目标轮数。
                         if (request.contains("repeat_count") && completed >= request.at("repeat_count").get<std::uint64_t>()) {
                             batch_complete=true;
                         }
@@ -2046,7 +2041,7 @@ void Application::watch_task_session(const J &request, const J &stored, J source
                 stored, backend, next_values, lineage, std::nullopt, request_run_bytes);
             update("started", {{"run_id", started.at("run_id")},
                 {"request_id", next_id}, {"source_run_id", snapshot->run_id}});
-            // 既有转金币交接完整保留，但它不是蝎女一轮成功，不能交接后自动重刷蝎女。
+            // 转金币交接不计为原任务成功，不再自动续原任务。
             {
                 std::lock_guard lock(mutex_);
                 if (request.value("repeat", false)) {

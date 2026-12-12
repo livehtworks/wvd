@@ -69,8 +69,15 @@ export function useWorkbench() {
   const device = computed(() => session.device);
   const run = computed(() => session.run);
   const starting = computed(() => session.starting);
-  const repeatMode = ref<'forever' | 'count'>('count');
-  const repeatCount = ref(1);
+  // 与识别语言一样属于工作台启动偏好，不写入任务专用配置。
+  const repeatMode = ref<'forever' | 'count'>(window.localStorage.getItem('wvd.repeatMode') === 'forever' ? 'forever' : 'count');
+  const validCount = (value: number) => Number.isInteger(value) && value >= 1 && value <= 1000000;
+  const savedCount = Number(window.localStorage.getItem('wvd.repeatCount'));
+  const repeatCount = ref(validCount(savedCount) ? savedCount : 1);
+  watch(repeatMode, mode => window.localStorage.setItem('wvd.repeatMode', mode));
+  watch(repeatCount, value => {
+    if (validCount(value)) window.localStorage.setItem('wvd.repeatCount', String(value));
+  });
   const loading = ref(false);
   const saving = ref(false);
   const deviceBusy = ref(false);
@@ -300,17 +307,16 @@ export function useWorkbench() {
       error.value = dirty.value ? "PROFILE_UNSAVED: 请先保存配置" : "TASK_NOT_SELECTED: 请选择任务";
       return;
     }
-    const repeat = draft.value.FARM_TARGET === "Scorpionesses" || draft.value.FARM_TARGET === "GiantBounty";
-    const count = repeat && repeatMode.value === 'count' ? repeatCount.value : undefined;
-    if (count !== undefined && (!Number.isInteger(count) || count < 1 || count > 1000000)) {
+    const count = repeatMode.value === 'count' ? repeatCount.value : undefined;
+    if (count !== undefined && !validCount(count)) {
       error.value = '循环次数必须是1到1000000之间的整数';
       return;
     }
-    const fingerprint = JSON.stringify([draft.value.FARM_TARGET, envelope.value?.revision, resourceLocale.value, repeat, count]);
+    const fingerprint = JSON.stringify([draft.value.FARM_TARGET, envelope.value?.revision, resourceLocale.value, repeatMode.value, count]);
     const taskId = draft.value.FARM_TARGET, revision = persisted.value?.revision, locale = resourceLocale.value;
     error.value = "";
     try {
-      await session.submit(fingerprint, taskId, (id) => startTask(taskId, id, revision, locale, repeat, count));
+      await session.submit(fingerprint, taskId, (id) => startTask(taskId, id, revision, locale, true, count));
       if (alive) notice.value = "启动请求已接收；正在执行正式装配和启动检查";
     } catch (reason) { if (alive) error.value = formatApiError(reason); }
   }

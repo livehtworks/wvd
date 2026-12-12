@@ -261,7 +261,7 @@ function updateSkill(skill: SkillSetting, key: keyof SkillSetting, event: Event)
 
           <label class="check-field"><input v-model="state.draft.TASK_SPECIFIC_CONFIG" :disabled="state.editLocked" type="checkbox" />使用任务专用配置</label>
           <button class="button danger-inline" type="button" :disabled="!state.draft.TASK_SPECIFIC_CONFIG || state.editLocked" @click="state.clearTaskOverride"><Trash2 :size="15" />清除当前任务覆盖</button>
-        <div v-if="state.draft?.FARM_TARGET === 'Scorpionesses' || state.draft?.FARM_TARGET === 'GiantBounty'" class="command-row">
+        <div class="command-row" role="group" aria-label="全局循环设置">
           <label class="field"><span>循环模式</span><select v-model="state.repeatMode" :disabled="state.editLocked || state.runActive"><option value="forever">一直循环</option><option value="count">指定次数</option></select></label>
           <label v-if="state.repeatMode === 'count'" class="field"><span>循环次数</span><input v-model.number="state.repeatCount" type="number" min="1" max="1000000" :disabled="state.editLocked || state.runActive" /></label>
         </div>

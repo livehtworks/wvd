@@ -10,6 +10,7 @@
 #include "submission_store_contract.hpp"
 #include "publication_maintenance_contract.hpp"
 #include "games/wvd/tasks/execution_publication.hpp"
+#include "games/wvd/tasks/run_builder.hpp"
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <iostream>
@@ -130,8 +131,9 @@ struct ApplicationAssemblyTestAccess {
         return app.start_prepared_run(std::move(definition), backend);
     }
     static runtime::NativeRunDefinition prepare_giant(Application &app, const nlohmann::json &stored,
-        const platform::PreparationObserver &observer = {}, const std::string &request_id = "p01-giant-preparation") {
-        return app.assemble_task({{"task_id", "GiantBounty"}, {"resource_locale", "zh-Hant"},
+        const platform::PreparationObserver &observer = {}, const std::string &request_id = "p01-giant-preparation",
+        const std::string &task = "GiantBounty") {
+        return app.assemble_task({{"task_id", task}, {"resource_locale", "zh-Hant"},
             {"request_id", request_id}}, stored,
             {"offline-product", "offline-instance", "jp.co.drecom.wizardry.daphne", "", false},
             std::nullopt, false, std::nullopt, observer);
@@ -176,10 +178,10 @@ struct ApplicationAssemblyTestAccess {
             nlohmann::json::object(), nlohmann::json::object(), backend, id, std::make_shared<std::atomic<int>>(1));
     }
     static void watch_budget(Application &app, const std::shared_ptr<devices::DeviceConnection> &backend,
-        const std::string &id, const nlohmann::json &stored) {
+        const std::string &id, const nlohmann::json &stored, const std::string &task) {
         { std::lock_guard lock(app.mutex_); app.active_run_id_ = app.coordinator_->snapshot().run_id; }
-        app.watch_task_session({{"task_id","GiantBounty"},{"resource_locale","zh-Hant"},
-            {"repeat",true},{"repeat_count",2}}, stored, app.effective_profile_values("GiantBounty",stored),
+        app.watch_task_session({{"task_id",task},{"resource_locale","zh-Hant"},
+            {"repeat",true},{"repeat_count",2}}, stored, app.effective_profile_values(task,stored),
             backend,id,std::make_shared<std::atomic<int>>(1));
     }
     static nlohmann::json queue(Application &app, const std::string &id, int &prepared) {
@@ -316,9 +318,15 @@ J call(wvd::app::Application &application, wvd::api::http::verb method,
 
 void require_closure(bool value, const std::string &code) { if (!value) throw std::runtime_error(code); }
 class CompletedCycle final : public wvd::contracts::BusinessRunState {
+    bool bounty_;
+public:
+    explicit CompletedCycle(bool bounty = true) : bounty_(bounty) {}
+private:
     void on_segment(wvd::contracts::SegmentBoundary, std::uint64_t, std::size_t) override {}
     J summarize() const override {
-        J facts{{"bounty_cycle", {{"completed_cycles", 1}, {"reports_remaining", 0}}},
+        J facts{{"bounty_cycle", {{"completed_cycles", bounty_ ? 1 : 0}, {"reports_remaining", bounty_ ? 0 : 1}}},
+            {"pending_chest", false}, {"pending_combat", false}, {"chest_search_unknown", false},
+            {"revival_pending", false}, {"death_prompt_pending", false}, {"healing_delivery_unknown", false},
             {"bounty_report_pending", false}, {"inn_payment_pending", false}};
         for (const char *pointer : {"/karma_pending", "/special_dialogue_pending", "/manual_separation/transfer_pending",
             "/featured_visit/pending", "/golden_chest/leap_pending", "/sandman/leap_pending", "/gold_income/pending",
@@ -648,10 +656,12 @@ __declspec(noinline) int preparation_ownership_contract(const std::filesystem::p
     return 0;
 }
 int resource_application_batch(const std::filesystem::path &pack, const std::filesystem::path &quests,
-    const std::filesystem::path &root) {
+    const std::filesystem::path &root, bool snow) {
     using namespace wvd;
     using A = app::ApplicationAssemblyTestAccess;
     using C = runtime::NativeCoordinatorTestAccess;
+    const std::string task = snow ? "DH-7f-auto" : "GiantBounty";
+    const unsigned units = snow ? 1 : 3;
     require_closure(!std::filesystem::exists(root), "RESOURCE_APP_BATCH_FRESH_ROOT_REQUIRED");
     std::filesystem::create_directories(root);
     auto backend = std::make_shared<OfflineConnection>(pack);
@@ -662,7 +672,8 @@ int resource_application_batch(const std::filesystem::path &pack, const std::fil
     stored["values"]["ACTIVE_BEG_MONEY"] = false;
     auto logging = storage::LoggingPolicy::from_profile(stored);
     logging.memory = false; logging.performance = false; stored["logging"] = logging.json();
-    auto first = A::prepare_giant(application,stored,{},"batch-first");
+    auto first = A::prepare_giant(application,stored,{},"batch-first",task);
+    require_closure(first.units.size() == units, "BATCH_FROZEN_UNIT_COUNT");
     auto resources = first.units.front().bundle;
     auto identity = J::parse(resources.lease->bytes("program/identity.json"));
     const auto digest = resources.lease->resource_digest();
@@ -699,9 +710,10 @@ int resource_application_batch(const std::filesystem::path &pack, const std::fil
     require_closure(resources.lease->revision()==program.revision && resources.lease->resource_digest()==digest,
         "BATCH_REBOUND_FIXTURE_REJECTED_OR_CHANGED_RESOURCES");
     const auto frozen=std::make_shared<const workflow::FlowProgram>(std::move(program));
-    first.units.assign(3,{frozen,resources,{},external.units.front().checkpoint_source_path,5s});
+    first.units.assign(units,{frozen,resources,{},external.units.front().checkpoint_source_path,5s});
     first.policy.pack_revision=resources.revision;first.startup.reset();first.total_time_limit=15s;
-    first.create_state=std::move(external.create_state);first.operations=std::move(external.operations);
+    first.create_state=[snow](const auto &) { return std::make_unique<CompletedCycle>(!snow); };
+    first.operations=std::move(external.operations);
     first.recovery={};first.handoff_ready={};first.logging=logging;
     const games::tasks::ExecutionPublication execution_slot(data);
     first.bind_publication = [execution_slot, revision = resources.revision](const auto &run) {
@@ -711,8 +723,8 @@ int resource_application_batch(const std::filesystem::path &pack, const std::fil
     const auto started=A::commit(application,std::move(first),backend);resources.lease.reset();
     require_closure(coordinator.wait_for(10s),"BATCH_FIRST_NOT_QUIESCENT");
     const auto terminal=coordinator.snapshot();
-    require_closure(terminal.state==contracts::RunState::Completed && terminal.completed_business_units==3 &&
-        terminal.result_saved && terminal.quiescent && terminal.storage_error.empty() && terminal.business.at("bounty_cycle").at("completed_cycles")==1 &&
+    require_closure(terminal.state==contracts::RunState::Completed && terminal.completed_business_units==units &&
+        terminal.result_saved && terminal.quiescent && terminal.storage_error.empty() && terminal.business.at("bounty_cycle").at("completed_cycles")== (snow ? 0 : 1) &&
         !terminal.business.value("bounty_report_pending",true) && !terminal.business.value("inn_payment_pending",true),"BATCH_FIRST_NOT_CLEAN");
     std::atomic<std::uint64_t> second_adopted{};
     C::start_fault(coordinator,[&](const char *phase) {
@@ -735,7 +747,7 @@ int resource_application_batch(const std::filesystem::path &pack, const std::fil
     const auto cache_bytes = [&] {
         std::uint64_t bytes=0;for(const auto &path:{data/"published/.asset-sets",data/"published/asset-objects",data/"asset-cache",data/"active-snapshots",data/"execution-publication"})bytes+=tree_bytes(path);return bytes;
     };
-    A::watch_budget(application,backend,"batch-first",stored);
+    A::watch_budget(application,backend,"batch-first",stored,task);
     J before;
     const auto deadline=std::chrono::steady_clock::now()+90s;
     while(std::chrono::steady_clock::now()<deadline) {
@@ -759,7 +771,7 @@ int resource_application_batch(const std::filesystem::path &pack, const std::fil
     }
     const auto second_view=coordinator.read_view();
     require_closure(second_adopted!=0 && second_view.snapshot.run_id==second_adopted && second_view.snapshot.run_id!=started.run_id &&
-        second_view.request_id!="batch-first" && second_view.snapshot.state==contracts::RunState::UserStopped &&
+        second_view.request_id==app::repeat_request_id("batch-first",2) && second_view.snapshot.state==contracts::RunState::UserStopped &&
         second_view.snapshot.result_saved && second_view.snapshot.quiescent && second_view.snapshot.storage_error.empty() && second_view.worker_joined &&
         !after.at("repeat").value("active",true) && after.at("repeat").at("completed_cycles")==1,
         "BATCH_SECOND_NOT_ACTUAL_ADOPTED_STOPPED_JOINED_RUN:"+after.dump());
@@ -794,19 +806,19 @@ int resource_application_batch(const std::filesystem::path &pack, const std::fil
     require_closure(stable_second==tree_bytes(second_view.store->directory()),"BATCH_TERMINAL_FACTS_STILL_WRITING");
     const auto actual_flow_id = ownership_file_id(second->physical_member("program/flow.json"));
     {
-        // A new ID with the real GiantBounty graph reuses the accepted slot.
+        // A new ID with the real task graph reuses the accepted slot.
         // Preparation only: do not start another worker or device operation.
-        auto reused = A::prepare_giant(application, stored, {}, "independent-next-batch");
+        auto reused = A::prepare_giant(application, stored, {}, "independent-next-batch", task);
         require_closure(!reused.publication_ownership && reused.units.front().program->revision == second->revision() &&
             ownership_file_id(reused.units.front().bundle.lease->physical_member("program/flow.json")) == actual_flow_id &&
             cache_bytes() == after_cache, "REAL_GIANT_NEW_REQUEST_DID_NOT_REUSE_SLOT");
     }
-    std::ofstream(root/"result.json")<<J{{"passed",true},{"first_business","existing external three-checkpoint fixture"},
+    std::ofstream(root/"result.json")<<J{{"passed",true},{"task_id",task},{"first_business",snow ? "external single checkpoint" : "existing external three-checkpoint fixture"},
         {"first",before},{"second",after},{"first_run_id",started.run_id},{"second_run_id",second_view.snapshot.run_id},
         {"second_request_id",second_view.request_id},{"second_state","UserStopped"},{"completed_cycles",1},
         {"resource_digest",digest},{"resource_bytes",resource_bytes},{"reference_delta",ref_delta},{"budget_delta",budget_delta},
         {"before_cache",before_cache},{"after_cache",after_cache},{"old_file_id",model_id},{"links",model_links},
-        {"real_giant_new_request_reused",true},{"same_flow_file_id",actual_flow_id},
+        {"real_giant_new_request_reused",!snow},{"real_task_new_request_reused",true},{"same_flow_file_id",actual_flow_id},
         {"game_success_claimed",false},{"real_device_actions",0}}.dump(2);
     std::cout<<"PASS actual Application two-publication continuation, first external fixture Completed, second adopted UserStopped, distinct logical/budget growth\n";
     return 0;
@@ -930,8 +942,9 @@ int main(int argc, char **argv) {
             return publication_maintenance_contract::run(std::filesystem::absolute(wvd::platform::path_from_utf8(argv[2])));
         if (argc == 6 && std::string(argv[1]) == "--publication-maintenance-child")
             return publication_maintenance_contract::child(std::filesystem::absolute(wvd::platform::path_from_utf8(argv[2])),argv[3],argv[4],argv[5]);
-        if (argc == 5 && std::string(argv[1]) == "--resource-app-batch")
-            return resource_application_batch(std::filesystem::absolute(argv[2]),std::filesystem::absolute(argv[3]),std::filesystem::absolute(argv[4]));
+        if (argc == 5 && (std::string(argv[1]) == "--resource-app-batch" || std::string(argv[1]) == "--snow-app-batch"))
+            return resource_application_batch(std::filesystem::absolute(argv[2]),std::filesystem::absolute(argv[3]),
+                std::filesystem::absolute(argv[4]), std::string(argv[1]) == "--snow-app-batch");
         if (argc == 3 && std::string(argv[1]) == "--resource-budget") {
             using A = wvd::app::ApplicationAssemblyTestAccess;
             const auto root = std::filesystem::absolute(argv[2]);
@@ -943,6 +956,25 @@ int main(int argc, char **argv) {
             require_closure(A::budget(root, 13, hit) == 36, "BUDGET_REUSE_OR_PERSISTENT_CACHE_MISCOUNTED");
             auto first = hit; first["resource_new"] = true;
             require_closure(A::budget(root, 13, first) == 156, "BUDGET_NEW_RESOURCE_OMITTED");
+            using wvd::games::tasks::task_cycle_settled;
+            auto plain = CompletedCycle(false).summary();
+            const auto bounty = CompletedCycle().summary();
+            const J values{{"ACTIVE_REST", true}};
+            require_closure(task_cycle_settled("DH-7f-auto", values, 1, plain) &&
+                !task_cycle_settled("DH-7f-auto", values, 0, plain) &&
+                task_cycle_settled("sandman", values, 2, plain) &&
+                !task_cycle_settled("LBC-oneGorgon", values, 2, plain) &&
+                task_cycle_settled("LBC-oneGorgon", {{"ACTIVE_REST",false}}, 2, plain) &&
+                task_cycle_settled("GiantBounty", values, 3, bounty) &&
+                !task_cycle_settled("Scorpionesses", values, 3, plain) &&
+                !task_cycle_settled("Scorpionesses_plus_6_hands", values, 3, bounty) &&
+                task_cycle_settled("Scorpionesses_plus_6_hands", values, 4, bounty), "TASK_REPEAT_UNITS_INVALID");
+            for (const auto *key : {"pending_chest", "pending_combat", "inn_payment_pending", "chest_search_unknown",
+                    "death_prompt_pending", "revival_pending", "healing_delivery_unknown", "bounty_report_pending"}) {
+                plain[key] = true;
+                require_closure(!task_cycle_settled("DH-7f-auto", values, 1, plain), "TASK_REPEAT_PENDING_ACCEPTED");
+                plain[key] = false;
+            }
             constexpr std::uint64_t GiB = 1024ULL*1024*1024;
             A::continue_batch(14*GiB);
             submission_contract::rejects([&] { A::continue_batch(14*GiB+1); }, "BATCH_STORAGE_RESERVE_LOW");
