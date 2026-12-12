@@ -1980,10 +1980,12 @@ J evaluate_uncached(const recognition::Bundle &bundle, recognition::Pixels pixel
         return decision(hit, area, measured, slot >= 0);
     }
     if (mode == "prepared_actor" || mode == "skill_target") {
-        const auto summary = scope.business_values({"has_prepared_skill", "prepared_portrait", "prepared_skill_index"});
-        if (!summary.at("has_prepared_skill").get<bool>())
+        const auto summary = scope.business_values({"has_prepared_skill", "prepared_portrait", "prepared_skill_index", "attack_portrait"});
+        const bool skill = summary.at("has_prepared_skill").get<bool>();
+        const auto portrait = summary.at(skill ? "prepared_portrait" : "attack_portrait").get<std::string>();
+        if (portrait.empty() || (!skill && mode == "skill_target" && !p.value("attack_mode", false)))
             return decision(false, {}, {{"reason", "no_prepared_skill"}});
-        const auto name = "spellskill/char/" + summary.at("prepared_portrait").get<std::string>();
+        const auto name = "spellskill/char/" + portrait;
         const auto portraits = p.value("portraits", J::array({J{{"image", name}}}));
         check(portraits.is_array() && portraits.size() <= 384, "COMBAT_PORTRAITS_INVALID");
         bool declared = false;

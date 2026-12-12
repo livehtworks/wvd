@@ -17,7 +17,9 @@ inline nlohmann::json resource(const char *id, const char *locale = "") {
             values.emplace(name, assets.condition(name, ""));
         for (const char *name : {"guild.menu", "guild.commissions.page", "guild.bounties.page", "guild.bounty.reveal.close", "guild.report.receipt",
             "chest.open.option", "chest.choose.page", "inn.stay.option", "inn.standard.gold.confirmation", "purchase.premium.button",
-            "combat.skill.detail", "combat.skill.confirm", "combat.menu.flee", "party.revival.action", "character.panel", "dungeon.recovery.panel", "dungeon.map.open", "navigation.no_route"})
+            "combat.skill.detail", "combat.skill.confirm", "combat.menu.flee", "party.revival.action", "character.panel", "dungeon.recovery.panel", "dungeon.map.open", "navigation.no_route",
+            "map.snow.r7", "outskirts.snow", "outskirts.return.village", "outskirts.snow.r2", "outskirts.snow.r3",
+            "outskirts.snow.r4", "outskirts.snow.r5", "outskirts.snow.r6", "outskirts.snow.r7"})
             values.emplace(std::string(name) + "|zh-Hant", assets.condition(name, "zh-Hant"));
         for (const char *name : {"chest.open.option", "chest.choose.page", "inn.stay.option", "navigation.no_route"})
             values.emplace(std::string(name) + "|en", assets.condition(name, "en"));

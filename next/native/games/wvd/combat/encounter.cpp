@@ -6,7 +6,7 @@
 namespace wvd::games::combat {
 tasks::CompiledWorkflow fight_encounter(const nlohmann::json &profile,
                                          const std::set<std::string> &available_images,
-                                         EncounterEnd end) {
+                                         EncounterEnd end, bool direct_attack) {
     using C = tasks::PipelineCompiler;
     using J = nlohmann::json;
     C graph("combat.encounter");
@@ -83,7 +83,7 @@ tasks::CompiledWorkflow fight_encounter(const nlohmann::json &profile,
     enabled["roi"] = disabled["roi"] = {740, 940, 160, 280};
     const auto clear = vision::combat_phase("clear");
     const auto full_auto = C::all({clear, enabled, C::business("/strategy/automatic", true)});
-    const auto turn = graph.define_child("Actor", take_turn(profile, available_images), {"BlockedExit"});
+    const auto turn = graph.define_child("Actor", take_turn(profile, available_images, direct_attack), {"BlockedExit"});
     // 子调用每次重新识别当前角色；回到真实终点检查后再处理下一角色。
     // 自动战斗仅在行动条持续无变化时超时，不能以战斗总时长/角色数判失败。
     {

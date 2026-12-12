@@ -10,7 +10,8 @@ tasks::CompiledWorkflow handle_download_prompt(bool allowed);
 // the same bool into children. No prompt adds no business failure.
 void preserve_download_permission(tasks::PipelineCompiler &graph, bool allowed);
 // 同代次普通插入：先消除已知阻塞层，再证明已回到游戏场景；不调用生命周期端口。
-tasks::CompiledWorkflow clear_common_screens(bool allow_download, DialoguePolicy policy = DialoguePolicy::Default);
+tasks::CompiledWorkflow clear_common_screens(bool allow_download, DialoguePolicy policy = DialoguePolicy::Default,
+                                             bool random_maze_events = true);
 // 恢复图只负责到达已知场景，然后回到原任务入口重新观察，不续用原节点坐标。
 tasks::CompiledWorkflow with_boot_recovery(const tasks::CompiledWorkflow &task, bool allow_download);
 }

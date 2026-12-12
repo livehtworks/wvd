@@ -592,9 +592,306 @@ __declspec(noinline)
 #endif
 int run_author_cases(int argc, char **argv);
 
+#if defined(_MSC_VER)
+__declspec(noinline)
+#endif
+int snow_route_contract(int argc, char **argv) {
+    using namespace closure;
+    games::WvdQuestCatalog quests(read("packs/wvd/parameters/legacy-quests.json"));
+    const auto &task = quests.at("DH-7f-auto");
+    const auto plan = games::WvdTaskPlan::parse(task, "zh-Hant");
+    check(plan.snow_search() && plan.entry_steps().at(1).target == "outskirts_snow_r7_zh_hant" &&
+        plan.route().front().target == "chest_auto" && plan.route().back().harken_arrival &&
+        games::WvdTaskPlan::parse(task, "en").entry_steps().at(1).target == "DH-R7", "SNOW_PLAN");
+    J documents = J::object();
+    for (const auto &entry : read("resources/authoring/public-flows.json"))
+        documents[entry.at("flow").at("id").get<std::string>()] = entry;
+    const auto catalogue = read("resources/authoring/semantic-assets.json");
+    const games::tasks::PublicFlowLibrary library(documents, catalogue);
+    const games::tasks::PublicStepScope public_steps([&](const std::string &id, const J &arguments) {
+        return library.compile_step(id, arguments, "zh-Hant");
+    });
+    const auto profile = read(argv[2]).at("values");
+    std::set<std::string> images;
+    const auto manifest = read("packs/wvd/manifest.json");
+    for (const auto &file : manifest.at("files")) {
+        const auto path = file.at("path").get<std::string>();
+        if (path.starts_with("image/")) images.insert(path.substr(6));
+    }
+    auto flow = games::tasks::build_task_workflow(task, profile, images, {}, "zh-Hant");
+    const auto &nodes = flow.nodes;
+    check(nodes.contains("Dungeon_Battle_Actor_BasicAttack") &&
+        !nodes.contains("Dungeon_Battle_Actor_CharAuto_Pulse") &&
+        nodes.at("Dungeon_Battle_Actor_NoSelection").at("next").at(0) == "Dungeon_Battle_Actor_BasicAttack" &&
+        nodes.at("Dungeon_Battle_Actor_Prepare").at("operation_args").at("direct_attack") == true,
+        "SNOW_AUTO_MAY_STEAL_NEXT_TURN");
+    for (const std::string name : {"Dungeon_SnowChoose", "Dungeon_SnowRetry"}) {
+        const auto &args = nodes.at(name).at("operation_args");
+        check(!args.contains("retry") && args.contains("effect_binding") &&
+            nodes.at(name).at("max_hit") == 1, "SNOW_INPUT_REPLAY");
+    }
+    check(!nodes.contains("Dungeon_CallAutoMap0") && !nodes.contains("Enter_EnterNow") &&
+        nodes.at("Dungeon_SnowResume").dump().find("movement_stopped") != std::string::npos &&
+        nodes.at("Dungeon_SnowWait").dump().find("SnowChoose") == std::string::npos &&
+        nodes.at("Dungeon_SnowDone").dump().find("navigation_resume_unavailable") != std::string::npos,
+        "SNOW_SEARCH_GUARD");
+    // Simulate only the external screen transitions. Real flow, actions,
+    // business receipts and retry admission run through the normal executor.
+    auto route = games::tasks::traverse_dungeon(plan, profile, images);
+    route.entry = "Point0";
+    Driver driver(route, profile);
+    auto &p = driver.ports;
+    p.business.enter_dungeon();
+    bool on_map = false, paused = false, no_route = false;
+    auto scene = [&](bool inspect) {
+        on_map = inspect;
+        p.images = inspect ? std::set<std::string>{"mapFlag", "map_snow_r7_zh_hant", "dungeon_map_close_zh_hant", "chest"}
+                           : std::set<std::string>{"dungFlag", "chest_auto", "chest_auto_minus", "resume"};
+        if (no_route && !inspect) p.images.insert("navigation_no_route_zh_hant");
+    };
+    scene(false);
+    p.semantic_leaf = [&](const J &v) -> std::optional<bool> {
+        const auto mode = v.value("mode", "");
+        if (mode == "auto_route_moving") return !on_map;
+        if (mode == "navigation_resume_unavailable") return p.business.summary().at("chest_search_attempts") == 0;
+        if (mode == "auto_route_post" || mode == "region_changed") return true;
+        if (mode == "movement_stopped") return paused;
+        return std::nullopt;
+    };
+    p.after_input = [&](const std::string &path) {
+        if (path.find("SnowOpen") != std::string::npos) { no_route = false; scene(true); }
+        else if (path.find("SnowFound") != std::string::npos) scene(false);
+        else if (paused) { paused = false; no_route = true; scene(false); }
+    };
+    driver.until([&] { return driver.executor.current_step_id() == "SnowWait"; });
+    check(p.inputs.size() == 3 && p.inputs.back().find("SnowChoose") != std::string::npos, "SNOW_FIRST_SEARCH");
+    const auto before = p.captures;
+    driver.until([&] { return p.captures > before + 3; });
+    check(p.inputs.size() == 3, "SNOW_MOVING_RESELECTED");
+    paused = true;
+    driver.until([&] { return p.inputs.size() >= 7; });
+    check(p.inputs[3].find("SnowChoose") == std::string::npos && p.inputs[4].find("SnowOpen") != std::string::npos &&
+          p.inputs[6].find("SnowRetry") != std::string::npos, "SNOW_RESUME_BEFORE_RETRY");
+    // An empty map alone must not end navigation. A bright arrow may still
+    // report no route after the post-scan resume, or resume real movement.
+    for (const int toast_delay : {-1, 0, 4}) {
+        const bool stranded = toast_delay >= 0;
+        route.entry = "SnowScan0";
+        auto empty = std::make_unique<Driver>(route, profile);
+        auto &ep = empty->ports;
+        ep.business.enter_dungeon();
+        ep.images = {"mapFlag", "map_snow_r7_zh_hant", "dungeon_map_close_zh_hant"};
+        std::size_t resume_frame = 0;
+        ep.semantic_leaf = [&](const J &v) -> std::optional<bool> {
+            const auto mode = v.value("mode", "");
+            if (mode == "navigation_resume_unavailable") return false;
+            if (mode == "auto_route_moving") return ep.images.contains("dungFlag");
+            if (mode == "movement_stopped" || mode == "auto_route_post") return true;
+            if (mode == "region_changed") return v.value("reset", false) || !stranded;
+            if (mode == "template" && v.value("image", "") == "navigation_no_route_zh_hant")
+                return stranded && resume_frame && ep.captures >= resume_frame + static_cast<std::size_t>(toast_delay);
+            return std::nullopt;
+        };
+        ep.after_input = [&](const std::string &path) {
+            if (path.find("SnowEmpty") != std::string::npos) ep.images = {"dungFlag", "resume"};
+            else if (ep.images.contains("resume")) resume_frame = ep.captures;
+        };
+        empty->until([&] { return ep.business.field("/task_step") == 1 ||
+            empty->executor.current_step_id() == "SnowBaseline"; }, 20s);
+        check(resume_frame && (toast_delay <= 0 || std::find(empty->trace.begin(), empty->trace.end(), "SnowEmptyAwait") != empty->trace.end()) &&
+              ep.inputs.size() == 7 && ep.inputs[5].find("SnowEmpty") != std::string::npos &&
+              ep.business.field("/task_step") == (stranded ? 1 : 0), "SNOW_EMPTY_BRIGHT_RESUME");
+    }
+    auto production = games::recovery::with_boot_recovery(flow, true);
+    games::tasks::localize_task_assets(production, catalogue, "zh-Hant");
+    std::cout << games::tasks::locale_asset_coverage(production, "zh-Hant").dump() << std::endl;
+    games::tasks::require_locale_asset_coverage(production, "zh-Hant");
+    games::tasks::compile_native_program(production, J::object(), "snow-route").validate();
+    production.nodes.at("Task_Dungeon_SnowFirst").at("observation_args")["field"] = "/invalid_snow_condition";
+    bool bad_field = false;
+    try { (void)games::tasks::compile_native_program(production, J::object(), "snow-invalid"); }
+    catch (const std::exception &e) { bad_field = std::string(e.what()) == "BUSINESS_CONDITION_FIELD_INVALID"; }
+    check(bad_field, "SNOW_INVALID_FIELD_PUBLISHED");
+    check(std::find(production.images.begin(), production.images.end(),
+        "spellskill/char/P 爱丽丝_alt.png") != production.images.end(), "SNOW_NO_ACTOR");
+    games::WvdRunState state(profile, {"snow", 1, std::make_shared<contracts::SteadyClock>()});
+    state.enter_dungeon();
+    state.chest_search_submitted(false);
+    state.observe_combat();
+    state.prepare_skill({{"P 爱丽丝_alt", .974}}, J::array(), true);
+    check(state.field("/attack_portrait") == "P 爱丽丝_alt" &&
+        games::business_condition(state.field("/chest_search_attempts"), games::tasks::PipelineCompiler::business("/chest_search_attempts", 1), true) &&
+        games::business_condition(state.field("/chest_search_unknown"), games::tasks::PipelineCompiler::business("/chest_search_unknown", false), true),
+        "SNOW_SCALAR_RUNTIME_FIELDS");
+    check(state.summary().at("combat_actor_recognized") && !state.summary().at("has_prepared_skill").get<bool>(),
+        "SNOW_ACTIONLESS_ACTOR");
+    state.prepare_skill({{"P 爱丽丝_alt", .79}}, J::array(), true);
+    check(state.field("/attack_portrait") == "", "SNOW_STALE_ATTACK_PORTRAIT");
+    check(state.summary().at("combat_actor_recognized") == false, "SNOW_UNKNOWN_ACTOR");
+    state.resume_dungeon();
+    check(state.summary().at("chest_search_attempts") == 1, "SNOW_COMBAT_LOST_DESTINATION");
+    state.chest_search_submitted(false);
+    bool rejected = false;
+    try { state.chest_search_submitted(false); }
+    catch (const std::exception &e) { rejected = std::string(e.what()) == "CHEST_SEARCH_UNCONFIRMED"; }
+    check(rejected, "SNOW_UNBOUNDED_RETRY");
+    state.observe_chest();
+    state.resume_dungeon();
+    check(state.summary().at("chest_search_attempts") == 0, "SNOW_CHEST_NOT_SETTLED");
+    state.chest_search_submitted(true);
+    state.observe_combat();
+    state.resume_dungeon();
+    check(state.summary().at("chest_search_unknown") == true, "SNOW_UNKNOWN_REPLAY");
+    std::cout << "snow-route passed" << std::endl;
+    return 0;
+}
+
+#if defined(_MSC_VER)
+__declspec(noinline)
+#endif
+int giant_bounty_contract(int argc, char **argv) {
+    using namespace closure;
+    games::WvdQuestCatalog quests(read("packs/wvd/parameters/legacy-quests.json"));
+    const auto &task = quests.at("GiantBounty");
+    check(task.source.at("questName") == "[悬赏]巨人" &&
+        task.source.at("questCategory") == "主线前三章", "GIANT_BOUNTY_CATALOG");
+    const auto plan = games::tasks::giant_bounty_plan(task);
+    check(plan.entry_steps()[0].target == "impregnableFortress" &&
+        plan.entry_steps()[1].target == "fortressb10f" &&
+        plan.route()[0].target == "mark_auto" && plan.route()[0].shortcut_battle &&
+        plan.route()[1].target == "dungFlag" && plan.route()[1].harken_arrival,
+        "GIANT_BOUNTY_ROUTE");
+    J documents = J::object();
+    for (const auto &entry : read("resources/authoring/public-flows.json"))
+        documents[entry.at("flow").at("id").get<std::string>()] = entry;
+    const auto catalogue = read("resources/authoring/semantic-assets.json");
+    const games::tasks::PublicFlowLibrary library(documents, catalogue);
+    const games::tasks::PublicStepScope public_steps([&](const std::string &id, const J &arguments) {
+        return library.compile_step(id, arguments, "zh-Hant");
+    });
+    auto profile = storage::LegacyConfigImporter(read("packs/wvd/parameters/legacy-config-fields.json"))
+        .parse({{"GENERAL", J::object()}}).values;
+    if (argc == 3) profile = read(argv[2]).at("values");
+    profile["FARM_TARGET"] = "GiantBounty";
+    for (const bool ore : {false, true}) for (const bool triumph : {false, true}) {
+        profile["ACTIVE_BEAUTIFUL_ORE"] = ore;
+        profile["ACTIVE_TRIUMPH"] = triumph;
+        const auto before = profile;
+        const auto leap = games::tasks::bounty_time_leap(plan, profile);
+        check(leap.target == "Triumph" && leap.chapter == "cursedwheel_impregnableFortress" &&
+            profile == before, "TASK_LEAP_MUST_OVERRIDE_DEFAULT_WITHOUT_WRITING_PROFILE");
+        auto flow = games::tasks::build_task_workflow(task, profile, {}, [&](const auto &selected,
+            const auto &values, const auto &images) {
+            return games::tasks::bounty_cycle(selected, values, images, library,
+                documents.at("guild-open-bounty-page"), "zh-Hant");
+        });
+        games::tasks::localize_task_assets(flow, catalogue, "zh-Hant");
+        std::cout << "giant compiled nodes: " << flow.nodes.size() << '\n';
+        const auto compiled = games::tasks::compile_native_program(flow, J::object(), "giant-bounty");
+        compiled.validate();
+        for (const auto &[definition_id, definition] : compiled.definitions)
+            for (const auto &[node_id, node] : definition.steps) {
+                if (!flow.nodes.contains(node_id)) continue;
+                const auto &source = flow.nodes.at(node_id);
+                if (source.value("operation", "") == "Route" && source.contains("observation_args") &&
+                    source.at("observation_args").value("mode", "") == "business" &&
+                    !source.value("unexpected_only", false))
+                    check(node.business_guard && !node.guard && std::holds_alternative<workflow::Route>(node.data),
+                        "PURE_BUSINESS_ROUTE_STILL_REQUIRES_IMAGE:" + node_id);
+            }
+        if (!ore && !triumph) {
+            auto production = games::recovery::with_boot_recovery(flow, true);
+            games::tasks::localize_task_assets(production, catalogue, "zh-Hant");
+            const auto coverage = games::tasks::locale_asset_coverage(production, "zh-Hant");
+            std::cout << "production locale coverage: " << coverage.dump() << '\n';
+            games::tasks::require_locale_asset_coverage(production, "zh-Hant");
+        }
+        check(games::tasks::task_unit_count(task.id, profile) == 3 &&
+            flow.nodes.at("Start").dump().find("giant_bounty_started") != std::string::npos &&
+            flow.nodes.at("Start").dump().find("fortress_city_background") != std::string::npos &&
+            flow.nodes.at("ReturnGuild_Done").dump().find("fortress_city_background") != std::string::npos &&
+            !flow.nodes.contains("GoRoyalCity") && !flow.nodes.contains("FirstDungeon_CallAutoMap0"),
+            "GIANT_BOUNTY_MUST_STAY_IN_CHAPTER_THREE_WITHOUT_MAP_NAVIGATION");
+        const auto &route = flow.nodes.at("FirstDungeon_CallRoute0");
+        check(flow.nodes.at("ReturnGuild_Entry").at("next").front() == "ReturnGuild_Done" &&
+            flow.nodes.at("ReturnGuild_Done").dump().find("combat_active") == std::string::npos &&
+            flow.nodes.at("ReturnGuild_Dungeon").at("observation_args").at("mode") == "auto_route_moving",
+            "RETURN_CITY_CHECKS_ENCOUNTER_BEFORE_CURRENT_PAGE");
+        check(route.at("next").dump().find("Confirm0") != std::string::npos &&
+            flow.nodes.at("FirstDungeon_Route0_Entry").at("next").dump().find("Arrived") == std::string::npos &&
+            route.dump().find("TargetEncounter0") != std::string::npos &&
+            flow.nodes.at("FirstDungeon_FightTarget0").at("next") == J{"FirstDungeon_TargetDispatch0"} &&
+            flow.nodes.at("FirstDungeon_TargetResult0").at("next") == J{"FirstDungeon_AfterTargetBattle0"} &&
+            flow.nodes.at("FirstDungeon_TargetResult0").at("operation_args").at("event") == "target_encounter_result" &&
+            flow.nodes.at("FirstDungeon_AfterTargetBattle0").at("binding") == "Call" &&
+            flow.nodes.at("FirstDungeon_AfterTargetBattle0").at("next") ==
+                J{"FirstDungeon_Confirm0", "FirstDungeon_AfterTargetResult0"},
+            "GIANT_MARK_STOP_IS_NOT_A_KILL_OR_AN_EXTRA_MAP_CLICK");
+        const auto serialized = flow.nodes.dump();
+        check(serialized.find("outskirts_fortress_zone10_zh_hant") != std::string::npos &&
+            serialized.find("Triumph_zh_hant") != std::string::npos &&
+            serialized.find("BeautifulOre_zh_hant") == std::string::npos,
+            "GIANT_ROUTE_ASSETS_AND_EXPLICIT_LEAP");
+    }
+    // 同一生产账目接受新悬赏开始/跳轮回执，即使外部矿石选项关闭仍可在要塞原地续段。
+    profile["ACTIVE_BEAUTIFUL_ORE"] = false;
+    games::WvdRunState state(profile, {"giant-bounty", 1, std::make_shared<contracts::SteadyClock>()});
+    state.enter_segment(contracts::SegmentBoundary::Initial, 1, 0);
+    std::uint64_t receipt{};
+    for (const auto *event : {"giant_bounty_started", "bounty_leap_prepared", "bounty_leap_completed",
+                             "bounty_travel_skipped"})
+        check(state.confirm_event(event, event, 1, ++receipt), "GIANT_BOUNTY_BUSINESS_RECEIPT");
+    check(state.summary().at("bounty_cycle").at("phase") == int(games::quests::BountyCycle::Phase::Reveal),
+        "GIANT_BOUNTY_REVEAL_PHASE");
+    auto after_battle = games::tasks::traverse_dungeon(plan, profile, {});
+    after_battle.entry = "AfterTargetBattle0";
+    for (const auto *scene : {"dungFlag", "chestFlag"}) {
+        Driver wait(after_battle);
+        const auto waited_from = std::chrono::steady_clock::now();
+        wait.until([&] { return wait.executor.current_step_id() == "AfterTargetResult0"; }, 5s);
+        check(wait.ports.business.summary().at("task_step") == 0 && wait.ports.inputs.empty(),
+            "GIANT_UNKNOWN_POST_BATTLE_FRAME_MUST_NOT_CONFIRM_OR_RENAVIGATE");
+        wait.ports.images = {scene};
+        const auto captures = wait.ports.captures;
+        wait.until([&] { return wait.ports.captures >= captures + 3; }, 2s);
+        check(wait.ports.business.summary().at("task_step") == 0 && wait.ports.inputs.empty(),
+            "GIANT_PAGE_ALONE_MUST_NOT_CONFIRM_UNATTRIBUTED_TARGET");
+        wait.ports.business.enter_dungeon();
+        wait.ports.business.confirm_event("late-target", "target_encounter_started", 1, 1, 0);
+        wait.ports.business.observe_combat();
+        wait.ports.business.confirm_event("late-result", "target_encounter_result", 1, 2, 0);
+        wait.until([&] { return wait.ports.business.summary().at("task_step") == 1; }, 2s);
+        check(std::chrono::steady_clock::now() - waited_from < 3s && wait.ports.inputs.empty(),
+            "GIANT_POST_BATTLE_RESULT_MUST_KEEP_SUCCESS_THROUGH_CHEST_OR_LOADING");
+    }
+    Driver arrived(games::navigation::auto_route("mark_auto"));
+    arrived.ports.images = {"dungFlag", "mark_auto"};
+    arrived.ports.conditions[J{{"mode", "auto_route_moving"}}.dump()] = true;
+    arrived.ports.conditions[J{{"mode", "auto_route_post"}}.dump()] = true;
+    arrived.ports.conditions[J{{"mode", "navigation_resume_unavailable"}}.dump()] = true;
+    arrived.ports.after_input = [&](const auto &) {
+        arrived.ports.conditions[J{{"mode", "movement_stopped"}, {"scope", "auto_route.mark_auto"}}.dump()] = true;
+    };
+    arrived.finish();
+    check(arrived.last.state == runtime::TickState::Completed && arrived.ports.inputs.size() == 1 &&
+        arrived.ports.inputs.front().find("Choose") != std::string::npos,
+        "BLACK_RESUME_MUST_COMPLETE_AFTER_NAVIGATION_NOT_SKIP_INITIAL_INPUT_OR_REQUIRE_TEXT");
+    // 与巨人同一共享调用出口修复须保护默认非矿石蝎女编译，不扩大为实机通过。
+    profile["FARM_TARGET"] = "Scorpionesses";
+    auto scorpion = games::tasks::bounty_cycle(quests.at("Scorpionesses"), profile, {}, library,
+        documents.at("guild-open-bounty-page"), "zh-Hant");
+    games::tasks::compile_native_program(scorpion, J::object(), "scorpion-regression").validate();
+    check(scorpion.nodes.contains("GoRoyalCity") &&
+        !scorpion.nodes.contains("FirstDungeon_FightTarget0"), "SCORPION_ROUTE_MUST_REMAIN_UNCHANGED");
+    std::cout << "giant bounty: catalogue, four default override combinations, localized native graph, shortcut battle/wait/return and business receipts PASS; no device input\n";
+    return 0;
+}
+
 // Keep real OCR calls off the stack frame containing unrelated author cases.
 int main(int argc, char **argv) {
     try {
+        if (argc == 3 && std::string(argv[1]) == "--snow-route") return snow_route_contract(argc, argv);
+        if ((argc == 2 || argc == 3) && std::string(argv[1]) == "--giant-bounty") return giant_bounty_contract(argc, argv);
         // Keep complete-chain checks out of the large legacy test dispatcher
         // stack frame; production graph compilation needs its normal stack.
         if (argc == 3 && std::string(argv[1]) == "--giant-linkage") return closure::giant_linkage(argv[2]);
@@ -1952,143 +2249,6 @@ int run_author_cases(int argc, char **argv) {
                     "RESUME_MENU_HANDOFF_CLICKED_OR_STUCK");
             }
             std::cout << "Harken: old toast clears before input; persistent/new no-route recovers without repeated handoffs\n";
-            return 0;
-        }
-        if ((argc == 2 || argc == 3) && std::string(argv[1]) == "--giant-bounty") {
-            using namespace closure;
-            games::WvdQuestCatalog quests(read("packs/wvd/parameters/legacy-quests.json"));
-            const auto &task = quests.at("GiantBounty");
-            check(task.source.at("questName") == "[悬赏]巨人" &&
-                task.source.at("questCategory") == "主线前三章", "GIANT_BOUNTY_CATALOG");
-            const auto plan = games::tasks::giant_bounty_plan(task);
-            check(plan.entry_steps()[0].target == "impregnableFortress" &&
-                plan.entry_steps()[1].target == "fortressb10f" &&
-                plan.route()[0].target == "mark_auto" && plan.route()[0].shortcut_battle &&
-                plan.route()[1].target == "dungFlag" && plan.route()[1].harken_arrival,
-                "GIANT_BOUNTY_ROUTE");
-            J documents = J::object();
-            for (const auto &entry : read("resources/authoring/public-flows.json"))
-                documents[entry.at("flow").at("id").get<std::string>()] = entry;
-            const auto catalogue = read("resources/authoring/semantic-assets.json");
-            const games::tasks::PublicFlowLibrary library(documents, catalogue);
-            const games::tasks::PublicStepScope public_steps([&](const std::string &id, const J &arguments) {
-                return library.compile_step(id, arguments, "zh-Hant");
-            });
-            auto profile = storage::LegacyConfigImporter(read("packs/wvd/parameters/legacy-config-fields.json"))
-                .parse({{"GENERAL", J::object()}}).values;
-            if (argc == 3) profile = read(argv[2]).at("values");
-            profile["FARM_TARGET"] = "GiantBounty";
-            for (const bool ore : {false, true}) for (const bool triumph : {false, true}) {
-                profile["ACTIVE_BEAUTIFUL_ORE"] = ore;
-                profile["ACTIVE_TRIUMPH"] = triumph;
-                const auto before = profile;
-                const auto leap = games::tasks::bounty_time_leap(plan, profile);
-                check(leap.target == "Triumph" && leap.chapter == "cursedwheel_impregnableFortress" &&
-                    profile == before, "TASK_LEAP_MUST_OVERRIDE_DEFAULT_WITHOUT_WRITING_PROFILE");
-                auto flow = games::tasks::build_task_workflow(task, profile, {}, [&](const auto &selected,
-                    const auto &values, const auto &images) {
-                    return games::tasks::bounty_cycle(selected, values, images, library,
-                        documents.at("guild-open-bounty-page"), "zh-Hant");
-                });
-                games::tasks::localize_task_assets(flow, catalogue, "zh-Hant");
-                std::cout << "giant compiled nodes: " << flow.nodes.size() << '\n';
-                const auto compiled = games::tasks::compile_native_program(flow, J::object(), "giant-bounty");
-                compiled.validate();
-                for (const auto &[definition_id, definition] : compiled.definitions)
-                    for (const auto &[node_id, node] : definition.steps) {
-                        if (!flow.nodes.contains(node_id)) continue;
-                        const auto &source = flow.nodes.at(node_id);
-                        if (source.value("operation", "") == "Route" && source.contains("observation_args") &&
-                            source.at("observation_args").value("mode", "") == "business" &&
-                            !source.value("unexpected_only", false))
-                            check(node.business_guard && !node.guard && std::holds_alternative<workflow::Route>(node.data),
-                                "PURE_BUSINESS_ROUTE_STILL_REQUIRES_IMAGE:" + node_id);
-                    }
-                if (!ore && !triumph) {
-                    auto production = games::recovery::with_boot_recovery(flow, true);
-                    games::tasks::localize_task_assets(production, catalogue, "zh-Hant");
-                    const auto coverage = games::tasks::locale_asset_coverage(production, "zh-Hant");
-                    std::cout << "production locale coverage: " << coverage.dump() << '\n';
-                    games::tasks::require_locale_asset_coverage(production, "zh-Hant");
-                }
-                check(games::tasks::task_unit_count(task.id, profile) == 3 &&
-                    flow.nodes.at("Start").dump().find("giant_bounty_started") != std::string::npos &&
-                    flow.nodes.at("Start").dump().find("fortress_city_background") != std::string::npos &&
-                    flow.nodes.at("ReturnGuild_Done").dump().find("fortress_city_background") != std::string::npos &&
-                    !flow.nodes.contains("GoRoyalCity") && !flow.nodes.contains("FirstDungeon_CallAutoMap0"),
-                    "GIANT_BOUNTY_MUST_STAY_IN_CHAPTER_THREE_WITHOUT_MAP_NAVIGATION");
-                const auto &route = flow.nodes.at("FirstDungeon_CallRoute0");
-                check(flow.nodes.at("ReturnGuild_Entry").at("next").front() == "ReturnGuild_Done" &&
-                    flow.nodes.at("ReturnGuild_Done").dump().find("combat_active") == std::string::npos &&
-                    flow.nodes.at("ReturnGuild_Dungeon").at("observation_args").at("mode") == "auto_route_moving",
-                    "RETURN_CITY_CHECKS_ENCOUNTER_BEFORE_CURRENT_PAGE");
-                check(route.at("next").dump().find("Confirm0") != std::string::npos &&
-                    flow.nodes.at("FirstDungeon_Route0_Entry").at("next").dump().find("Arrived") == std::string::npos &&
-                    route.dump().find("TargetEncounter0") != std::string::npos &&
-                    flow.nodes.at("FirstDungeon_FightTarget0").at("next") == J{"FirstDungeon_TargetDispatch0"} &&
-                    flow.nodes.at("FirstDungeon_TargetResult0").at("next") == J{"FirstDungeon_AfterTargetBattle0"} &&
-                    flow.nodes.at("FirstDungeon_TargetResult0").at("operation_args").at("event") == "target_encounter_result" &&
-                    flow.nodes.at("FirstDungeon_AfterTargetBattle0").at("binding") == "Call" &&
-                    flow.nodes.at("FirstDungeon_AfterTargetBattle0").at("next") ==
-                        J{"FirstDungeon_Confirm0", "FirstDungeon_AfterTargetResult0"},
-                    "GIANT_MARK_STOP_IS_NOT_A_KILL_OR_AN_EXTRA_MAP_CLICK");
-                const auto serialized = flow.nodes.dump();
-                check(serialized.find("outskirts_fortress_zone10_zh_hant") != std::string::npos &&
-                    serialized.find("Triumph_zh_hant") != std::string::npos &&
-                    serialized.find("BeautifulOre_zh_hant") == std::string::npos,
-                    "GIANT_ROUTE_ASSETS_AND_EXPLICIT_LEAP");
-            }
-            // 同一生产账目接受新悬赏开始/跳轮回执，即使外部矿石选项关闭仍可在要塞原地续段。
-            profile["ACTIVE_BEAUTIFUL_ORE"] = false;
-            games::WvdRunState state(profile, {"giant-bounty", 1, std::make_shared<contracts::SteadyClock>()});
-            state.enter_segment(contracts::SegmentBoundary::Initial, 1, 0);
-            std::uint64_t receipt{};
-            for (const auto *event : {"giant_bounty_started", "bounty_leap_prepared", "bounty_leap_completed",
-                                     "bounty_travel_skipped"})
-                check(state.confirm_event(event, event, 1, ++receipt), "GIANT_BOUNTY_BUSINESS_RECEIPT");
-            check(state.summary().at("bounty_cycle").at("phase") == int(games::quests::BountyCycle::Phase::Reveal),
-                "GIANT_BOUNTY_REVEAL_PHASE");
-            auto after_battle = games::tasks::traverse_dungeon(plan, profile, {});
-            after_battle.entry = "AfterTargetBattle0";
-            for (const auto *scene : {"dungFlag", "chestFlag"}) {
-                Driver wait(after_battle);
-                const auto waited_from = std::chrono::steady_clock::now();
-                wait.until([&] { return wait.executor.current_step_id() == "AfterTargetResult0"; }, 5s);
-                check(wait.ports.business.summary().at("task_step") == 0 && wait.ports.inputs.empty(),
-                    "GIANT_UNKNOWN_POST_BATTLE_FRAME_MUST_NOT_CONFIRM_OR_RENAVIGATE");
-                wait.ports.images = {scene};
-                const auto captures = wait.ports.captures;
-                wait.until([&] { return wait.ports.captures >= captures + 3; }, 2s);
-                check(wait.ports.business.summary().at("task_step") == 0 && wait.ports.inputs.empty(),
-                    "GIANT_PAGE_ALONE_MUST_NOT_CONFIRM_UNATTRIBUTED_TARGET");
-                wait.ports.business.enter_dungeon();
-                wait.ports.business.confirm_event("late-target", "target_encounter_started", 1, 1, 0);
-                wait.ports.business.observe_combat();
-                wait.ports.business.confirm_event("late-result", "target_encounter_result", 1, 2, 0);
-                wait.until([&] { return wait.ports.business.summary().at("task_step") == 1; }, 2s);
-                check(std::chrono::steady_clock::now() - waited_from < 3s && wait.ports.inputs.empty(),
-                    "GIANT_POST_BATTLE_RESULT_MUST_KEEP_SUCCESS_THROUGH_CHEST_OR_LOADING");
-            }
-            Driver arrived(games::navigation::auto_route("mark_auto"));
-            arrived.ports.images = {"dungFlag", "mark_auto"};
-            arrived.ports.conditions[J{{"mode", "auto_route_moving"}}.dump()] = true;
-            arrived.ports.conditions[J{{"mode", "auto_route_post"}}.dump()] = true;
-            arrived.ports.conditions[J{{"mode", "navigation_resume_unavailable"}}.dump()] = true;
-            arrived.ports.after_input = [&](const auto &) {
-                arrived.ports.conditions[J{{"mode", "movement_stopped"}, {"scope", "auto_route.mark_auto"}}.dump()] = true;
-            };
-            arrived.finish();
-            check(arrived.last.state == runtime::TickState::Completed && arrived.ports.inputs.size() == 1 &&
-                arrived.ports.inputs.front().find("Choose") != std::string::npos,
-                "BLACK_RESUME_MUST_COMPLETE_AFTER_NAVIGATION_NOT_SKIP_INITIAL_INPUT_OR_REQUIRE_TEXT");
-            // 与巨人同一共享调用出口修复须保护默认非矿石蝎女编译，不扩大为实机通过。
-            profile["FARM_TARGET"] = "Scorpionesses";
-            auto scorpion = games::tasks::bounty_cycle(quests.at("Scorpionesses"), profile, {}, library,
-                documents.at("guild-open-bounty-page"), "zh-Hant");
-            games::tasks::compile_native_program(scorpion, J::object(), "scorpion-regression").validate();
-            check(scorpion.nodes.contains("GoRoyalCity") &&
-                !scorpion.nodes.contains("FirstDungeon_FightTarget0"), "SCORPION_ROUTE_MUST_REMAIN_UNCHANGED");
-            std::cout << "giant bounty: catalogue, four default override combinations, localized native graph, shortcut battle/wait/return and business receipts PASS; no device input\n";
             return 0;
         }
         if (argc == 2 && std::string(argv[1]) == "--post-leap-ready") {

@@ -47,7 +47,8 @@ struct MapTarget {
 
 class WvdTaskPlan {
   public:
-    static WvdTaskPlan parse(const WvdQuestDefinition &definition);
+    static WvdTaskPlan parse(const WvdQuestDefinition &definition, const std::string &locale = {});
+    bool snow_search() const { return snow_search_; }
     // 专项代码中的 StateDungeon([...]) 是局部路线，不改写目录中的原始任务树。
     WvdTaskPlan with_route(const nlohmann::json &targets) const;
     WvdTaskPlan with_last_harken_arrival() const;
@@ -64,6 +65,7 @@ class WvdTaskPlan {
     const WvdQuestDefinition &definition() const { return definition_; }
 
   private:
+    bool snow_search_{};
     WvdQuestDefinition definition_;
     std::vector<EntryStep> entry_;
     std::vector<MapTarget> route_;

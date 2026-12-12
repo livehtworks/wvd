@@ -17,6 +17,7 @@
     ],
     "zh-Hant": ["boot_attention_zh", "boot_announcement_header", "boot_announcement_header_soft_zh_hant", "boot_announcement_close_soft_zh_hant", "guild_reveal_close_zh_hant"],
     "shared": [
+      "chest_auto", "chest_auto_minus", "chest",
       "next", "combatTarget", "pause", "combatActive", "combatActive_2", "combatActive_3", "combatActive_4",
       "combat_active_zh_hant", "story_auto_control", "chest_reward_advance",
       "combat_speed_off_zh_hant", "combat_speed_on_zh_hant", "combat_auto_off_zh_hant", "combat_auto_on_zh_hant",
@@ -1675,6 +1676,90 @@
           "source": "2026-09-23 MuMu 900x1600 outskirts screenshot: outskirts-list-final.png"
         }
       }
+    },
+    "outskirts.snow": {
+      "label": "豪雪地帶", "category": "郊外/副本选择", "role": "position",
+      "variants": {"zh-Hant": {
+        "condition": {"mode": "template", "image": "outskirts_snow_zh_hant", "threshold": 0.88, "roi": [420, 160, 470, 795]},
+        "validation": "REAL_FRAME_REPORTED", "source": "MuMu 900x1600 outskirts.png crop [586, 860, 139, 43]"
+      }}
+    },
+    "outskirts.return.village": {
+      "label": "返回村莊", "category": "郊外/副本选择", "role": "position",
+      "variants": {"zh-Hant": {
+        "condition": {"mode": "template", "image": "outskirts_return_village_zh_hant", "threshold": 0.88, "roi": [400, 900, 480, 200]},
+        "validation": "REAL_FRAME_REPORTED", "source": "MuMu 900x1600 outskirts.png crop [586, 963, 139, 43]"
+      }}
+    },
+    "harken.snow.r1": {
+      "label": "行程1-雪路起點", "category": "迷宫/导航", "role": "position",
+      "variants": {"zh-Hant": {
+        "condition": {"mode": "template", "image": "harken_snow_r1_zh_hant", "threshold": 0.88, "roi": [200, 160, 500, 1150]},
+        "validation": "REAL_FRAME_REPORTED", "source": "MuMu 900x1600 harken3.png crop [330, 198, 240, 45]"
+      }}
+    },
+    "outskirts.snow.r2": {
+      "label": "行程2-虛影小路", "category": "郊外/副本选择", "role": "position",
+      "variants": {"zh-Hant": {
+        "condition": {"mode": "template", "image": "outskirts_snow_r2_zh_hant", "threshold": 0.88, "roi": [420, 160, 470, 795]},
+        "validation": "REAL_FRAME_REPORTED", "source": "MuMu 900x1600 route7.png crop [528, 231, 251, 43]"
+      }}
+    },
+    "outskirts.snow.r3": {
+      "label": "行程3-石住村", "category": "郊外/副本选择", "role": "position",
+      "variants": {"zh-Hant": {
+        "condition": {"mode": "template", "image": "outskirts_snow_r3_zh_hant", "threshold": 0.88, "roi": [420, 160, 470, 795]},
+        "validation": "REAL_FRAME_REPORTED", "source": "MuMu 900x1600 route7.png crop [545, 321, 220, 43]"
+      }}
+    },
+    "outskirts.snow.r4": {
+      "label": "行程4-通往礦山的雪路", "category": "郊外/副本选择", "role": "position",
+      "variants": {"zh-Hant": {
+        "condition": {"mode": "template", "image": "outskirts_snow_r4_zh_hant", "threshold": 0.88, "roi": [420, 160, 470, 795]},
+        "validation": "REAL_FRAME_REPORTED", "source": "MuMu 900x1600 route7.png crop [481, 411, 322, 43]"
+      }}
+    },
+    "outskirts.snow.r5": {
+      "label": "行程5-白茫視界", "category": "郊外/副本选择", "role": "position",
+      "variants": {"zh-Hant": {
+        "condition": {"mode": "template", "image": "outskirts_snow_r5_zh_hant", "threshold": 0.88, "roi": [420, 160, 470, 795]},
+        "validation": "REAL_FRAME_REPORTED", "source": "MuMu 900x1600 route7.png crop [528, 501, 251, 43]"
+      }}
+    },
+    "outskirts.snow.r6": {
+      "label": "行程6-湖畔南", "category": "郊外/副本选择", "role": "position",
+      "variants": {"zh-Hant": {
+        "condition": {"mode": "template", "image": "outskirts_snow_r6_zh_hant", "threshold": 0.88, "roi": [420, 160, 470, 795]},
+        "validation": "REAL_FRAME_REPORTED", "source": "MuMu 900x1600 route7.png crop [545, 591, 220, 43]"
+      }}
+    },
+    "outskirts.snow.r7": {
+      "label": "行程7-荒廢礦山1F", "category": "郊外/副本选择", "role": "position",
+      "variants": {"zh-Hant": {
+        "condition": {"mode": "template", "image": "outskirts_snow_r7_zh_hant", "threshold": 0.88, "roi": [420, 160, 470, 795]},
+        "validation": "REAL_FRAME_REPORTED", "source": "MuMu 900x1600 route7.png crop [510, 681, 290, 43]"
+      }}
+    },
+    "outskirts.snow.r9": {
+      "label": "行程9-湖畔北", "category": "郊外/副本选择", "role": "position",
+      "variants": {"zh-Hant": {
+        "condition": {"mode": "template", "image": "outskirts_snow_r9_zh_hant", "threshold": 0.88, "roi": [420, 160, 470, 795]},
+        "validation": "REAL_FRAME_REPORTED", "source": "MuMu 900x1600 route7.png crop [545, 771, 220, 43]"
+      }}
+    },
+    "outskirts.snow.church": {
+      "label": "教會區域", "category": "郊外/副本选择", "role": "position",
+      "variants": {"zh-Hant": {
+        "condition": {"mode": "template", "image": "outskirts_snow_church_zh_hant", "threshold": 0.88, "roi": [420, 160, 470, 795]},
+        "validation": "REAL_FRAME_REPORTED", "source": "MuMu 900x1600 route7.png crop [586, 861, 139, 43]"
+      }}
+    },
+    "map.snow.r7": {
+      "label": "行程7-荒廢礦山1F", "category": "迷宫/导航", "role": "observation",
+      "variants": {"zh-Hant": {
+        "condition": {"mode": "template", "image": "map_snow_r7_zh_hant", "threshold": 0.88, "roi": [150, 25, 600, 110]},
+        "validation": "REAL_FRAME_REPORTED", "source": "MuMu 900x1600 map7.png crop [243, 60, 415, 54]"
+      }}
     },
     "outskirts.abyss": {
       "label": "初始的奈落",

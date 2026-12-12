@@ -6,7 +6,7 @@
 #include "games/wvd/vision/dialogue_probes.hpp"
 
 namespace wvd::games::navigation {
-tasks::CompiledWorkflow leave_harken() {
+tasks::CompiledWorkflow leave_harken(bool village) {
     using C = tasks::PipelineCompiler;
     C graph("navigation.harken_exit", std::chrono::seconds{180});
     const auto story = vision::ordinary_story_page();
@@ -14,7 +14,7 @@ tasks::CompiledWorkflow leave_harken() {
     const auto city = C::all({vision::city_screen(), C::absent(story)});
     const auto buff = vision::harken_buff_menu();
     const auto floors = vision::harken_floor_menu();
-    const auto outskirts = vision::outskirts_return_button();
+    const auto outskirts = village ? vision::resource("outskirts.return.village", "zh-Hant") : vision::outskirts_return_button();
     graph.route("Entry", {"Story", "City", "Buff", "Floor", "Outskirts"});
     graph.observe("City", city, {"Terminal"});
     const auto choose_buff = graph.define_child("BuffChoice", recovery::dismiss_global_prompt(recovery::GlobalPrompt::Blessing));

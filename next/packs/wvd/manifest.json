@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "source_commit": "6585f4075f5714ab522aa582993860c09af912c1",
-  "revision": "6e756fe42f4f15541ed28cd338bbf23fcf31754ab560c7a7d528eaf1db65cea2",
+  "revision": "d3365bbcfb2e6333ec7b7ce77e87680b76ef06f2d9ec9c66466a04a01e0fc0dd",
   "files": [
     {
       "path": "image/7000G/icantagreewithU.png",
@@ -2835,6 +2835,12 @@
       ]
     },
     {
+      "path": "image/harken_snow_r1_zh_hant.png",
+      "source": "next/resources/images/harken_snow_r1_zh_hant.png",
+      "sha256": "c74a62d20ffd9d65974b5f849205f2e23a330e18d3e33bcec3a5bf534bc932b5",
+      "bytes": 23294
+    },
+    {
       "path": "image/icanstillgo.png",
       "source": "resources/images/icanstillgo.png",
       "sha256": "c0061f4615651953af4c46d9b45e768ced20fdaa6c03258d963f77a9f7846a32",
@@ -3101,6 +3107,12 @@
       "source_refs": [
         "semantic:map.auto_move"
       ]
+    },
+    {
+      "path": "image/map_snow_r7_zh_hant.png",
+      "source": "next/resources/images/map_snow_r7_zh_hant.png",
+      "sha256": "d96172d7ad8bfe2f8f234140b89bf331d774379f88a263dd2ce0f2768ead606f",
+      "bytes": 42710
     },
     {
       "path": "image/mark_auto.png",
@@ -3465,6 +3477,12 @@
       ]
     },
     {
+      "path": "image/outskirts_return_village_zh_hant.png",
+      "source": "next/resources/images/outskirts_return_village_zh_hant.png",
+      "sha256": "3e43dae2e6184d78b8c2b669ba27b39e2bc9df29048781696d13d9e5173b8141",
+      "bytes": 14885
+    },
+    {
       "path": "image/outskirts_separation_b2f_zh_hant.png",
       "source": "next/resources/images/outskirts_separation_b2f_zh_hant.png",
       "sha256": "8d995443daff3e6279fbd5a562c187cb1b166f4445253f2de0c729767e9a438d",
@@ -3490,6 +3508,60 @@
       "source_refs": [
         "semantic:outskirts.separation"
       ]
+    },
+    {
+      "path": "image/outskirts_snow_church_zh_hant.png",
+      "source": "next/resources/images/outskirts_snow_church_zh_hant.png",
+      "sha256": "1d9e0b4bf3e97aa43e5ea733f76d4aa52568cabb4ae329e2a803b612b94d1071",
+      "bytes": 15348
+    },
+    {
+      "path": "image/outskirts_snow_r2_zh_hant.png",
+      "source": "next/resources/images/outskirts_snow_r2_zh_hant.png",
+      "sha256": "521e3e80829acbbd95fbd621cb2d64446e75be2664f4324025e902ada33dc4dd",
+      "bytes": 24732
+    },
+    {
+      "path": "image/outskirts_snow_r3_zh_hant.png",
+      "source": "next/resources/images/outskirts_snow_r3_zh_hant.png",
+      "sha256": "8e8bbc18b20e90ba8ff0697b8d8547075fcec2f44a31c73fd6897f11967a3c8c",
+      "bytes": 21147
+    },
+    {
+      "path": "image/outskirts_snow_r4_zh_hant.png",
+      "source": "next/resources/images/outskirts_snow_r4_zh_hant.png",
+      "sha256": "a61894ecc3a1809fff8d151f7a813efe8d79d6e7a194769867326f8bc44b8d85",
+      "bytes": 34185
+    },
+    {
+      "path": "image/outskirts_snow_r5_zh_hant.png",
+      "source": "next/resources/images/outskirts_snow_r5_zh_hant.png",
+      "sha256": "b485bc29093ea99a3a3f8d420cf6d109486b3d984f1e461cde4d0ba62b16c98c",
+      "bytes": 26949
+    },
+    {
+      "path": "image/outskirts_snow_r6_zh_hant.png",
+      "source": "next/resources/images/outskirts_snow_r6_zh_hant.png",
+      "sha256": "69002da68efb78ea9e00c8fb89a83890da9cfca08dd25c8d7815ff872b1b1e06",
+      "bytes": 22750
+    },
+    {
+      "path": "image/outskirts_snow_r7_zh_hant.png",
+      "source": "next/resources/images/outskirts_snow_r7_zh_hant.png",
+      "sha256": "b4c285d1afb4dee4678c25588334e7ef3c5eebfb8c55e33dccb5c29707ba1bcd",
+      "bytes": 28909
+    },
+    {
+      "path": "image/outskirts_snow_r9_zh_hant.png",
+      "source": "next/resources/images/outskirts_snow_r9_zh_hant.png",
+      "sha256": "51a9ebbf84888d46be246a160118c65ff09409d66e62d394fa3d158c9830dd97",
+      "bytes": 21495
+    },
+    {
+      "path": "image/outskirts_snow_zh_hant.png",
+      "source": "next/resources/images/outskirts_snow_zh_hant.png",
+      "sha256": "d9937deb4b61c1eef02c14e33cb4b4b6d8776ae3b9a691bf398e40fa77d01d84",
+      "bytes": 15299
     },
     {
       "path": "image/outskirts_submenu_back_zh_hant.png",
@@ -4931,8 +5003,8 @@
     {
       "path": "parameters/semantic-assets.json",
       "source": "next/resources/authoring/semantic-assets.json",
-      "sha256": "b43d00b8db244349b52edb1ede2afc088ceb3193f4972b24fa838dbaac5c615e",
-      "bytes": 84985,
+      "sha256": "2bcf85e153156fc3cc12882edb6813c838c4a3e494039793df4952364b18ef5b",
+      "bytes": 89867,
       "source_refs": [
         "authoring:public-flow-1"
       ]

@@ -16,7 +16,7 @@
 ## 构建与候选
 
 - `build.py` 已有 argparse，`--help` 安全；旧“传 help 也完整构建”的说明已失效。资源同步/配置先于 begin_build，前端和原生完成后 finish_build；stage 只验证并写新候选，不回写作者源。单独增量编译不能伪造完成标记。
-- `windows-x64` 是 configure preset，`windows-release` 是 build preset。主服务与 test_head_response 在 `next/build/Release/`，其它原生合同目标在 `next/build/native/Release/`。构建中不改输入，不在正在运行的同一路径 EXE 上重新链接。
+- `windows-x64` 是 configure preset，`windows-release` 是 build preset。主服务与 test_head_response 在 `next/build/Release/`，其它原生合同目标在 `next/build/native/Release/`。构建中不改输入，不在正在运行的同一路径 EXE 上重新链接。同一构建树中的服务和测试共用 `wvd_native_games.pdb`，分开的 MSBuild 进程并发写入会触发 C1041，按顺序构建。测试程序通过不保证已部署 EXE 含相同业务字段。遇到 `BUSINESS_CONDITION_FIELD_INVALID` 时核对实际服务二进制、发布图中的字段和 `business_condition.cpp` 的唯一注册表。
 - OwnedWindowsJob 接收实际 EXE 绝对路径；命令名先经 PATH 解析。`cmd /d /s /c` 的最后参数按原始 shell 字符串处理，不套 CRT 反斜杠转义。进程退出码以原始 HANDLE 为准，父进程退出不等于持管道的后代退出；只回收本 Job 后代。
 - MSVC 大型测试入口曾栈溢出；按真实栈将入口/大型局部拆分，不提高生产栈、删断言或将此误归因于游戏泄漏。大对象节数问题使用既有 `/bigobj` 与分文件组织；Windows 头先定义 NOMINMAX。
 - C++ JSON 遍历先保存命名值再取 items，避免借用临时对象；单元素数组用 `J::array({condition})`。HANDLE 获取后立即由 RAII 接管，不能先分配缓冲再接管。

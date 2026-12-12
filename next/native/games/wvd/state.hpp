@@ -37,6 +37,7 @@ class WvdRunState final : public contracts::BusinessRunState {
     void target_point_completed();
     void observe_combat(bool special = false, const std::string &enemy_rule = {});
     void observe_chest();
+    void chest_search_submitted(bool delivery_unknown);
     void prepare_chest_character(const std::array<bool, 6> &fear, int preferred, std::uint32_t seed);
     void resume_dungeon();
     bool healing_required() const;
@@ -49,7 +50,7 @@ class WvdRunState final : public contracts::BusinessRunState {
     supply::RestDecision rest_decision(bool pickaxes_exhausted = false) const;
     std::optional<SkillSelection> select_skill(const std::vector<PortraitScore> &scores) const;
     bool confirm_skill(const SkillSelection &, SkillOutcome);
-    void prepare_skill(const std::vector<PortraitScore> &, const nlohmann::json &catalog);
+    void prepare_skill(const std::vector<PortraitScore> &, const nlohmann::json &catalog, bool direct_attack = false);
     bool finish_prepared_skill(std::size_t index, SkillOutcome);
     std::string confirmation_id(const std::string &operation, const std::string &event) const;
     // 回放同一操作不重复修改业务；相同 ID 的不同效果拒绝。观察仍须来自当前代次。
@@ -82,6 +83,8 @@ class WvdRunState final : public contracts::BusinessRunState {
     void settle_legacy_lap(TimePoint now);
     void settle_encounter_handoff(bool combat);
     double combat_seconds_{}, chest_seconds_{}, total_seconds_{};
+    unsigned chest_search_attempts_{};
+    bool chest_search_unknown_{};
     bool pending_combat_{}, pending_chest_{}, need_initial_recover_{true}, recover_after_rez_{},
         met_encounter_{}, combat_speed_{}, zoom_world_map_{};
     // One target attempt belongs to this Run, route and point, across recovery generations.
@@ -127,6 +130,8 @@ class WvdRunState final : public contracts::BusinessRunState {
     std::optional<SkillSelection> prepared_;
     std::size_t prepared_index_{};
     std::string prepared_portrait_;
+    std::string attack_portrait_;
+    void clear_prepared();
     bool combat_actor_recognized_{};
     bool lifecycle_recovery_active_{};
     std::size_t lifecycle_recovery_sequence_{};

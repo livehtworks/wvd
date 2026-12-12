@@ -68,6 +68,21 @@ Result NativeOperations::execute(const std::string &binding, const J &parameters
     const std::optional<contracts::FrameEnvelope> &selected_frame,
     const std::optional<contracts::Observation> &selected_observation,
     const std::string &source_path) {
+    if (binding == "WvdChestSearch" || binding == "WvdChestSearchRetry") {
+        if (parameters.at("phase") == "submitted") {
+            state_.apply([&](contracts::BusinessRunState &base) {
+                dynamic_cast<WvdRunState &>(base).chest_search_submitted(parameters.at("delivery_unknown"));
+                return true;
+            });
+            context_.business_event("navigation.chest_search", {{"delivery_unknown", parameters.at("delivery_unknown")},
+                {"source_path", source_path}});
+            return done();
+        }
+        if (parameters.at("phase") != "authorize") throw std::runtime_error("INPUT_EFFECT_PHASE_INVALID");
+        if (context_.cancelled()) return {State::ExternalBlocked, "CANCELLED"};
+        return state_.field("/chest_search_unknown") == false &&
+            state_.field("/chest_search_attempts") == (binding == "WvdChestSearch" ? 0 : 1) ? done() : waiting();
+    }
     if (binding == "WvdHealingEffect") {
         if (parameters.at("phase") == "submitted") {
             state_.apply([&](contracts::BusinessRunState &base) {
@@ -217,7 +232,7 @@ Result NativeOperations::execute(const std::string &binding, const J &parameters
             if (!current(confirmation)) return false;
             auto &state = dynamic_cast<WvdRunState &>(base);
             const auto before = state.summary().at("strategy").at("current").value("skill_settings", J::array()).size();
-            if (operation == "prepare") state.prepare_skill(scores, parameters.at("catalog"));
+            if (operation == "prepare") state.prepare_skill(scores, parameters.at("catalog"), parameters.value("direct_attack", false));
             else state.finish_prepared_skill(parameters.at("index").get<std::size_t>(),
                 operation == "success" ? SkillOutcome::Succeeded :
                     operation == "attack_fallback_confirmed" ? SkillOutcome::AttackFallbackConfirmed :

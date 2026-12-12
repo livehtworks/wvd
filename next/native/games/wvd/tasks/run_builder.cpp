@@ -26,9 +26,9 @@ namespace wvd::games::tasks {
 using namespace std::chrono_literals;
 
 CompiledWorkflow build_task_workflow(const WvdQuestDefinition &task, const J &values,
-    const std::set<std::string> &images, const BountyBuilder &bounty) {
+    const std::set<std::string> &images, const BountyBuilder &bounty, const std::string &locale) {
     const auto &id = task.id;
-    const auto plan = WvdTaskPlan::parse(task);
+    const auto plan = WvdTaskPlan::parse(task, locale);
     if (task.type == "dungeon") return dungeon_iteration(plan, values, images);
     if (id == "Scorpionesses" || id == "Scorpionesses_plus_6_hands" || id == "jier" || id == "GiantBounty") {
         if (!bounty) throw std::runtime_error("BOUNTY_PUBLIC_LIBRARY_MISSING");

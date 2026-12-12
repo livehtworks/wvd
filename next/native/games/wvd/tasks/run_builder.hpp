@@ -14,7 +14,7 @@ using BountyBuilder = std::function<CompiledWorkflow(const WvdQuestDefinition &,
 
 // 任务选择和轮数属于 WVD 业务，Application 只冻结输入并装配运行所有者。
 CompiledWorkflow build_task_workflow(const WvdQuestDefinition &task, const J &values,
-    const std::set<std::string> &images, const BountyBuilder &bounty);
+    const std::set<std::string> &images, const BountyBuilder &bounty, const std::string &locale = {});
 std::size_t task_unit_count(const std::string &task_id, const J &values);
 std::function<std::optional<devices::LifecyclePlan>(const contracts::SessionResult &,
     const contracts::BusinessRunState &, unsigned)> recovery_policy(devices::LifecycleTarget target,

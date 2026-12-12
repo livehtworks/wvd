@@ -1,4 +1,5 @@
 #include "native_program.hpp"
+#include "games/wvd/business_condition.hpp"
 #include <algorithm>
 #include <functional>
 #include <set>
@@ -257,6 +258,7 @@ workflow::FlowProgram compile_native_program(const CompiledWorkflow &source,
                                         root == source.entry);
             if (source.nodes.at(id).value("pure_business_guard", false)) {
                 translated.business_guard = source.nodes.at(id).at("observation_args");
+                checked_business_field(*translated.business_guard);
                 translated.guard.reset();
                 translated.data = workflow::Route{};
             }

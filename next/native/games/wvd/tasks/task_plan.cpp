@@ -175,7 +175,7 @@ J world_json(const WorldDestination &w) {
             {"dismiss", w.dismiss}};
 }
 } // namespace
-WvdTaskPlan WvdTaskPlan::parse(const WvdQuestDefinition &definition) {
+WvdTaskPlan WvdTaskPlan::parse(const WvdQuestDefinition &definition, const std::string &locale) {
     WvdTaskPlan plan;
     plan.definition_ = definition;
     const auto &source = definition.source;
@@ -221,6 +221,12 @@ WvdTaskPlan WvdTaskPlan::parse(const WvdQuestDefinition &definition) {
     }
     if (definition.type == "dungeon" && (plan.entry_.empty() || plan.route_.empty()))
         throw std::runtime_error("TASK_DUNGEON_ROUTE_EMPTY");
+    if (definition.id == "DH-7f-auto" && locale == "zh-Hant") {
+        plan.snow_search_ = true;
+        return plan.with_entry({{"press", "outskirts_snow_zh_hant", "EdgeOfTown", 1},
+                                {"press", "outskirts_snow_r7_zh_hant", "input swipe 650 900 650 250", 1}})
+                   .with_route({{"chest_auto"}, {"dungFlag"}}).with_last_harken_arrival();
+    }
     return plan;
 }
 WvdTaskPlan WvdTaskPlan::with_route(const J &targets) const {

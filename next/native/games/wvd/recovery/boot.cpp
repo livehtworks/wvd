@@ -377,8 +377,8 @@ tasks::CompiledWorkflow boot_workflow(bool allow_download, bool common, Dialogue
 tasks::CompiledWorkflow wait_boot_ready(bool allow_download) {
     return boot_workflow(allow_download, false);
 }
-tasks::CompiledWorkflow clear_common_screens(bool allow_download, DialoguePolicy policy) {
-    return boot_workflow(allow_download, true, policy);
+tasks::CompiledWorkflow clear_common_screens(bool allow_download, DialoguePolicy policy, bool random_maze_events) {
+    return boot_workflow(allow_download, true, policy, random_maze_events);
 }
 namespace {
 // 事件已选中具体页面后只处理该页面及退出，不再进入完整启动目录。

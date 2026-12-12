@@ -116,11 +116,13 @@ void WvdRunState::on_segment(contracts::SegmentBoundary boundary, std::uint64_t 
         });
     }
     generation_ = generation;
-    if (unit != unit_index_) target_encounter_ = {};
+    if (unit != unit_index_) {
+        target_encounter_ = {};
+        chest_search_attempts_ = 0;
+        chest_search_unknown_ = false;
+    }
     unit_index_ = unit;
-    prepared_.reset();
-    prepared_portrait_.clear();
-    combat_actor_recognized_ = false;
+    clear_prepared();
     chest_selection_.clear_intent();
     healing_active_ = false;
     // 普通恢复不等于重启游戏。系统生命周期恢复按旧 restartGame 在首次请求时
@@ -134,7 +136,7 @@ void WvdRunState::on_segment(contracts::SegmentBoundary boundary, std::uint64_t 
 void WvdRunState::enter_dungeon() {
     if (inn_payment_pending_)
         throw std::runtime_error("INN_PAYMENT_UNCONFIRMED");
-    prepared_.reset();
+    clear_prepared();
     if (target_encounter_.phase > 0 && target_encounter_.phase < 4 &&
         target_encounter_.unit == unit_index_) return;
     target_encounter_ = {};
@@ -148,7 +150,7 @@ void WvdRunState::enter_dungeon() {
         strategy_.reload(task_step_);
 }
 void WvdRunState::target_point_completed() {
-    prepared_.reset();
+    clear_prepared();
     if (target_encounter_.phase > 0 && target_encounter_.phase < 4) {
         if (target_encounter_.point != task_step_ || target_encounter_.phase != 3)
             throw std::runtime_error("TARGET_ENCOUNTER_RESULT_UNCONFIRMED");
@@ -169,6 +171,12 @@ void WvdRunState::observe_combat(bool special, const std::string &enemy_rule) {
     if (!combat_started_)
         combat_started_ = clock_->now();
     pending_combat_ = true;
+}
+void WvdRunState::chest_search_submitted(bool delivery_unknown) {
+    if (chest_search_unknown_ || chest_search_attempts_ >= 2)
+        throw std::runtime_error("CHEST_SEARCH_UNCONFIRMED");
+    ++chest_search_attempts_;
+    chest_search_unknown_ = delivery_unknown;
 }
 void WvdRunState::observe_chest() {
     if (pending_combat_) settle_encounter_handoff(true);
@@ -193,9 +201,10 @@ void WvdRunState::settle_encounter_handoff(bool combat) {
     pending = false;
     if (combat) settled_combat_sequence_ = combat_sequence_;
     ++(combat ? combats_ : chests_);
+    if (!combat && !chest_search_unknown_) chest_search_attempts_ = 0;
     met_encounter_ = true;
     healing_pending_ = healing_pending_ || !profile_.at(combat ? "SKIP_COMBAT_RECOVER" : "SKIP_CHEST_RECOVER").get<bool>();
-    prepared_.reset();
+    clear_prepared();
     if (combat && setting_is("RELOAD_STRATEGY_WHEN", "每场战斗前", "Before combat"))
         strategy_.reload(task_step_);
 }
@@ -205,7 +214,7 @@ void WvdRunState::prepare_chest_character(const std::array<bool, 6> &fear, int p
     chest_selection_.prepare(fear, preferred, seed);
 }
 void WvdRunState::resume_dungeon() {
-    prepared_.reset();
+    clear_prepared();
     auto now = clock_->now();
     const double combat =
         combat_started_ ? std::chrono::duration<double>(now - *combat_started_).count() : 0;
@@ -230,6 +239,7 @@ void WvdRunState::resume_dungeon() {
     if (pending_chest_) {
         healing_pending_ = healing_pending_ || !profile_.at("SKIP_CHEST_RECOVER").get<bool>();
         ++chests_;
+        if (!chest_search_unknown_) chest_search_attempts_ = 0;
         met_encounter_ = true;
         pending_chest_ = false;
     }
@@ -247,7 +257,7 @@ void WvdRunState::healing_input_submitted(bool delivery_unknown) {
     healing_delivery_unknown_ = delivery_unknown;
 }
 void WvdRunState::resurrected() {
-    prepared_.reset();
+    clear_prepared();
     // 旧版先计数再按死亡原因扣一；新版推迟到回到地下城才计数，因此撤销
     // 最后失败的待结算遭遇，不对 unsigned 成功次数做减法。已花费时间仍保留。
     if (last_encounter_ == Encounter::Combat)
@@ -265,7 +275,7 @@ void WvdRunState::resurrected() {
     strategy_.reload(task_step_);
 }
 void WvdRunState::restart_game() {
-    prepared_.reset();
+    clear_prepared();
     if (target_encounter_.phase > 0 && target_encounter_.phase < 3) {
         target_encounter_.resume_authorized = false;
         target_encounter_.identity_lost = true;
@@ -320,17 +330,31 @@ bool WvdRunState::confirm_skill(const SkillSelection &selection, SkillOutcome ou
         throw std::runtime_error("STALE_BUSINESS_SELECTION");
     return strategy_.consume(selection, outcome);
 }
-void WvdRunState::prepare_skill(const std::vector<PortraitScore> &scores, const J &catalog) {
+void WvdRunState::clear_prepared() {
+    prepared_.reset();
+    prepared_portrait_.clear();
+    attack_portrait_.clear();
+    combat_actor_recognized_ = false;
+}
+void WvdRunState::prepare_skill(const std::vector<PortraitScore> &scores, const J &catalog, bool direct_attack) {
     if (!catalog.is_array() || catalog.size() > 128)
         throw std::runtime_error("COMBAT_SKILL_CATALOG_INVALID");
+    clear_prepared();
     combat_actor_recognized_ = std::any_of(scores.begin(), scores.end(), [](const auto &score) {
         return std::isfinite(score.score) && score.score >= .80;
     });
     auto selected = select_skill(scores);
-    prepared_.reset();
-    prepared_portrait_.clear();
-    if (!selected)
+    if (!selected) {
+        if (direct_attack && combat_actor_recognized_) {
+            double best = -1;
+            for (const auto &score : scores)
+                if (std::isfinite(score.score) && score.score >= .80 && score.score > best) {
+                    best = score.score;
+                    attack_portrait_ = score.portrait;
+                }
+        }
         return;
+    }
     auto found = std::find(catalog.begin(), catalog.end(), selected->skill);
     if (found == catalog.end())
         throw std::runtime_error("COMBAT_SKILL_NOT_COMPILED");
@@ -350,7 +374,7 @@ bool WvdRunState::finish_prepared_skill(std::size_t index, SkillOutcome outcome)
         throw std::runtime_error("COMBAT_PREPARED_SELECTION_MISSING");
     const bool consumed = confirm_skill(*prepared_, outcome);
     if (consumed)
-        prepared_.reset();
+        clear_prepared();
     return consumed;
 }
 std::string WvdRunState::confirmation_id(const std::string &operation, const std::string &event) const {
@@ -578,7 +602,7 @@ bool WvdRunState::confirm_event(const std::string &operation, const std::string 
     } else if (event == "repel_battle_prepared") {
         repel_forces_.prepare(unit_index_);
         // 原专项每场显式ReloadStrategy，不受通用“每副本”配置影响。
-        prepared_.reset(); strategy_.reload(task_step_);
+        clear_prepared(); strategy_.reload(task_step_);
     } else if (event == "repel_battle_observed") {
         repel_forces_.observed(unit_index_); observe_combat();
     } else if (event == "repel_battle_completed") {
@@ -974,7 +998,7 @@ bool WvdRunState::confirm_event(const std::string &operation, const std::string 
     else if (event == "party_death_observed") {
         if (!death_prompt_pending_) {
             ++death_prompt_sequence_;
-            prepared_.reset();
+            clear_prepared();
         }
         death_prompt_pending_ = true;
     }
@@ -1075,6 +1099,8 @@ J WvdRunState::summarize_field(const std::string &name) const {
     // or timer cache is introduced; clock-dependent facts stay live.
     if (name == "task_step") return task_step_;
     if (name == "pending_combat") return pending_combat_;
+    if (name == "chest_search_attempts") return chest_search_attempts_;
+    if (name == "chest_search_unknown") return chest_search_unknown_;
     if (name == "pending_chest") return pending_chest_;
     if (name == "need_initial_recover") return need_initial_recover_;
     if (name == "lifecycle_recovery_active") return lifecycle_recovery_active_;
@@ -1086,6 +1112,7 @@ J WvdRunState::summarize_field(const std::string &name) const {
     if (name == "has_prepared_skill") return prepared_.has_value();
     if (name == "combat_actor_recognized") return combat_actor_recognized_;
     if (name == "prepared_skill_index") return prepared_ ? J(prepared_index_) : J(nullptr);
+    if (name == "attack_portrait") return attack_portrait_;
     if (name == "prepared_portrait") return prepared_ ? prepared_portrait_ : "";
     if (name == "healing_required") return healing_required();
     if (name == "healing_active") return healing_active_;
@@ -1165,6 +1192,7 @@ J WvdRunState::summarize() const {
             {"has_prepared_skill", prepared_.has_value()},
             {"combat_actor_recognized", combat_actor_recognized_},
             {"prepared_skill_index", prepared_ ? J(prepared_index_) : J(nullptr)},
+            {"attack_portrait", attack_portrait_},
             {"prepared_portrait", prepared_ ? prepared_portrait_ : ""},
             {"dungeons", dungeons_},
             {"trap_cycles_completed", trap_cycles_completed_},
@@ -1223,6 +1251,7 @@ J WvdRunState::summarize() const {
             {"chest_timer_active", chest_started_.has_value()},
             {"pending_combat", pending_combat_},
             {"pending_chest", pending_chest_},
+            {"chest_search_attempts", chest_search_attempts_}, {"chest_search_unknown", chest_search_unknown_},
             {"chest_has_character", chest_selection_.selected().has_value()},
             {"chest_character", chest_selection_.selected() ? J(*chest_selection_.selected()) : J(nullptr)},
             {"chest_available_mask", chest_selection_.available_mask()},

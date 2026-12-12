@@ -35,6 +35,8 @@ J any_chunked(J conditions) {
 }
 }
 tasks::CompiledWorkflow enter_dungeon(const WvdTaskPlan &plan, bool direct_floor_entry, bool allow_download) {
+    const bool snow = plan.snow_search();
+    direct_floor_entry = direct_floor_entry || snow;
     const auto &steps = plan.entry_steps();
     if (steps.empty() || steps.size() > 64)
         throw std::runtime_error("DUNGEON_ENTRY_STEPS_INVALID");
@@ -49,11 +51,24 @@ tasks::CompiledWorkflow enter_dungeon(const WvdTaskPlan &plan, bool direct_floor
         J{{"mode", "combat_active"}}, C::image("RiseAgain"), vision::harken_floor_menu()});
     const auto enter = C::image("GotoDung");
     J anchors{vision::city_screen(), C::image("openworldmap"), C::image("returntoTown")};
+    J snow_list;
+    if (snow) {
+        // 行程列表可能尚未滚到 7。只允许在已识别的列表上向上滑动。
+        snow_list = C::any({vision::resource("outskirts.snow.r2", "zh-Hant"),
+            vision::resource("outskirts.snow.r3", "zh-Hant"), vision::resource("outskirts.snow.r4", "zh-Hant"),
+            vision::resource("outskirts.snow.r5", "zh-Hant"), vision::resource("outskirts.snow.r6", "zh-Hant")});
+        anchors.push_back(snow_list);
+        anchors.push_back(vision::resource("outskirts.return.village", "zh-Hant"));
+    }
+    const auto step_image = [&](const EntryStep &step) {
+        if (!snow) return C::image(step.target);
+        return vision::resource(step.target == "outskirts_snow_zh_hant" ? "outskirts.snow" : "outskirts.snow.r7", "zh-Hant");
+    };
     if (!direct_floor_entry) anchors.push_back(enter);
     const auto entry_candidates = [&] { return direct_floor_entry ? J{"Entered"} : J{"Entered", "EnterNow"}; };
     for (const auto &step : steps) {
         if (step.kind != EntryStep::Kind::WorldMap)
-            anchors.push_back(C::image(step.target));
+            anchors.push_back(step_image(step));
         collect_patterns(step.fallback, anchors);
     }
     if (plan.pre_entry())
@@ -70,6 +85,7 @@ tasks::CompiledWorkflow enter_dungeon(const WvdTaskPlan &plan, bool direct_floor
     const auto fallback_observed = C::any({known, inside, C::image("worldmapflag")});
     const auto successor_result = [&](std::size_t index) {
         J expected = J::array({inside});
+        if (snow && index == 0) expected.push_back(snow_list);
         if (!direct_floor_entry) expected.push_back(enter);
         if (index + 1 < steps.size()) {
             const auto &next_step = steps[index + 1];
@@ -79,7 +95,7 @@ tasks::CompiledWorkflow enter_dungeon(const WvdTaskPlan &plan, bool direct_floor
                 : next_step.kind == EntryStep::Kind::WorldMap ? std::string("worldmapflag") : next_step.target;
             // 同一图片不能既是源页面又当作页面已切换的证据。
             if (!marker.empty() && marker != steps[index].target)
-                expected.push_back(C::image(marker));
+                expected.push_back(snow ? step_image(next_step) : C::image(marker));
         }
         return C::any(std::move(expected));
     };
@@ -132,7 +148,7 @@ tasks::CompiledWorkflow enter_dungeon(const WvdTaskPlan &plan, bool direct_floor
             graph.route(s, {"Entered", child});
             continue;
         }
-        const auto target = C::image(step.target);
+        const auto target = step_image(step);
         const bool event = step.kind == EntryStep::Kind::Event;
         const auto goal = event ? C::image("openworldmap") : target;
         const auto result = successor_result(i);
@@ -160,7 +176,7 @@ tasks::CompiledWorkflow enter_dungeon(const WvdTaskPlan &plan, bool direct_floor
                 graph.fixed_click(operation, seeking, fallback_observed, *point, after);
                 graph.delay_after(operation, static_cast<int>(step.interval_seconds * 1000));
             } else if (const auto *swipe = std::get_if<TaskSwipe>(&action.value)) {
-                graph.swipe(operation, seeking, fallback_observed,
+                graph.swipe(operation, snow ? C::all({seeking, snow_list}) : seeking, fallback_observed,
                     {swipe->from[0], swipe->from[1], swipe->to[0], swipe->to[1]}, after);
                 graph.delay_after(operation, static_cast<int>(step.interval_seconds * 1000));
             } else if (const auto *pattern = std::get_if<TaskPattern>(&action.value)) {
@@ -186,7 +202,7 @@ tasks::CompiledWorkflow enter_dungeon(const WvdTaskPlan &plan, bool direct_floor
             choices.push_back(s + "Find");
             graph.route(s, choices);
             graph.click(s + "Found", located_selection(target), target, result, next);
-            graph.retry_menu_input(s + "Found", vision::menu_retry_ready(
+            if (!snow) graph.retry_menu_input(s + "Found", vision::menu_retry_ready(
                 C::all({located_selection(target), C::absent(result)})));
             graph.delay_after(s + "Found", static_cast<int>(step.interval_seconds * 1000));
         }

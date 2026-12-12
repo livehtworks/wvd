@@ -2,10 +2,12 @@
 #include "level_selection_steps.hpp"
 #include "auto_combat.hpp"
 #include "strategy.hpp"
+#include "games/wvd/vision/template_language.hpp"
 #include "games/wvd/vision/chest_probes.hpp"
 #include "games/wvd/vision/combat_phase_probes.hpp"
 #include <algorithm>
 #include <map>
+#include <optional>
 
 namespace wvd::games::combat {
 using J = nlohmann::json;
@@ -38,7 +40,7 @@ int support_slot(const std::string &name) {
 }
 }
 
-tasks::CompiledWorkflow take_turn(const J &profile, const std::set<std::string> &available_images) {
+tasks::CompiledWorkflow take_turn(const J &profile, const std::set<std::string> &available_images, bool direct_attack) {
     C graph("combat.turn");
     graph.check_policy("combat", {"wvd-network-retry", "wvd-pause", "wvd-download", "wvd-party-death", "wvd-party-defeat"});
     J catalog = J::array(), portraits = J::array();
@@ -60,6 +62,15 @@ tasks::CompiledWorkflow take_turn(const J &profile, const std::set<std::string> 
                     portraits.push_back({{"image", image}, {"role", name}});
             }
         }
+    }
+    // 头像用于判断当前回合。未编排技能的队员仍须能走单人普攻，
+    // 不将其他策略的技能或未经分类的模板引入本次运行。
+    if (!catalog.empty()) {
+        const std::string prefix = "spellskill/char/";
+        for (const auto &[image, languages] : vision::template_language_index())
+            if (image.starts_with(prefix) && languages.contains("shared") &&
+                available_images.contains(image + ".png") && declared.insert(image).second)
+                portraits.push_back({{"image", image}, {"role", image.substr(prefix.size())}});
     }
     if (catalog.size() > 128)
         throw std::runtime_error("COMBAT_SKILL_CATALOG_INVALID");
@@ -83,7 +94,8 @@ tasks::CompiledWorkflow take_turn(const J &profile, const std::set<std::string> 
     const J auto_exits{{"BattleEndedExit", {"Terminal"}}, {"BlockedExit", {"BlockedExit"}}};
     const auto full_auto = graph.append("FullAuto", enable_auto(), {"Terminal"}, auto_exits);
     const J single_auto_exits{{"BlockedExit", {"BlockedExit"}}};
-    const auto char_auto = graph.append("CharAuto", single_actor_auto(), {"Terminal"}, single_auto_exits);
+    const auto char_action = direct_attack ? std::string("BasicAttack") :
+        graph.append("CharAuto", single_actor_auto(), {"Terminal"}, single_auto_exits);
     const J entry_choices = {"Ended", "AutoOff", "SpeedZh", "Speed", "SpeedAlt", "Automatic",
         "Prepare", "UnexpectedPopup", "AnimationWait"};
     graph.route("Entry", entry_choices);
@@ -108,7 +120,7 @@ tasks::CompiledWorkflow take_turn(const J &profile, const std::set<std::string> 
         graph.retry_menu_input(node, C::all({clear, C::image(image)}), 3000);
     }
     graph.observe("Ended", ended, {"Terminal"});
-    if (!catalog.empty())
+    if (direct_attack || !catalog.empty())
         graph.observe("ActorChanged", C::all({battle, C::absent(actor)}), {"Terminal"});
     graph.observe("Automatic", C::all({battle, C::business("/strategy/automatic", true)}), {full_auto});
     // Generic gold buttons can be network Retry, not a skill confirmation.
@@ -124,14 +136,41 @@ tasks::CompiledWorkflow take_turn(const J &profile, const std::set<std::string> 
     J choices = {"UnknownActor", "NoSelection"};
     for (std::size_t index = 0; index < catalog.size(); ++index)
         choices.push_back("Select" + std::to_string(index));
-    graph.combat_step("Prepare", menu, {{"operation", "prepare"}, {"portraits", portraits}, {"catalog", catalog}}, choices);
+    J prepare{{"operation", "prepare"}, {"portraits", portraits}, {"catalog", catalog}};
+    if (direct_attack) prepare["direct_attack"] = true;
+    graph.combat_step("Prepare", menu, std::move(prepare), choices);
     // A transient portrait miss is not permission to replace a configured skill with Auto.
     // Use Prepare's identity evidence, then capture again under the existing phase deadline.
     graph.observe("UnknownActor", C::all({C::business("/has_prepared_skill", false),
                   C::absent(recognized_actor)}), {"Entry"});
     graph.delay_after("UnknownActor", 250);
     graph.observe("NoSelection", C::all({C::business("/has_prepared_skill", false),
-                  recognized_actor}), {char_auto});
+                  recognized_actor}), {char_action});
+    const auto add_attack = [&](const std::string &prefix, std::optional<std::size_t> index) {
+        const auto attack = index ? prefix + "UnavailableAttack" : prefix + "Attack";
+        const auto attacked = C::all({finished, C::any({ended, C::absent(actor)})});
+        const auto attack_selection = C::all({menu, actor, C::absent(detail)});
+        graph.fixed_click(attack, C::all({menu, actor}), C::any({clear, ended}),
+            {66, 1200}, {prefix + "AttackFallbackDone", "ActorChanged", "Ended", prefix + "AttackTarget0", "UnexpectedPopup"});
+        graph.retry_menu_input(attack, C::all({menu, actor}), 1000);
+        graph.stop_if_interrupted_after(attack, "combat.attack_outcome_unconfirmed", true);
+        if (index) graph.combat_step(prefix + "AttackFallbackDone", attacked,
+            {{"operation", "attack_fallback_confirmed"}, {"index", *index}}, {"Terminal"});
+        else graph.observe(prefix + "AttackFallbackDone", attacked, {"Terminal"});
+        // Attack and single-target skills share the public targeting recipe.
+        // Only the detail-page requirement differs; target authority stays independent.
+        for (int point = 0; point < 24; ++point) {
+            const auto name = prefix + "AttackTarget" + std::to_string(point);
+            J next{prefix + "AttackFallbackDone", "ActorChanged", "Ended"};
+            next.push_back(point < 23 ? prefix + "AttackTarget" + std::to_string(point + 1) : attack);
+            graph.public_step(name, "combat-select-target",
+                {{"candidate_index", point}, {"attack_mode", true}, {"delay_ms", 100}}, next,
+                {{"AdvancedExit", {prefix + "AttackFallbackDone", "ActorChanged", "Ended", "UnexpectedPopup", attack}}},
+                attack_selection);
+        }
+    };
+    // 直接普攻只绑定本次识别的行动者，不开启全队 Auto，也不消费技能次数。
+    if (direct_attack) add_attack("Basic", std::nullopt);
     for (std::size_t index = 0; index < catalog.size(); ++index) {
         const auto &skill = catalog[index];
         const auto prefix = "Skill" + std::to_string(index);
@@ -150,27 +189,7 @@ tasks::CompiledWorkflow take_turn(const J &profile, const std::set<std::string> 
         graph.public_step(prefix + "Success", "combat-confirm-result", J::object(), {prefix + "RecordSuccess"}, J::object(), finished);
         graph.combat_step(prefix + "RecordSuccess", C::business("/prepared_skill_index", index),
             {{"operation", "success"}, {"index", index}}, {"Terminal"});
-        // Failed opening is not a cast or permission to enable Auto. The public
-        // handoff and this input both require fresh proof of the same actor/menu.
-        const auto attacked = C::all({finished, C::any({ended, C::absent(actor)})});
-        const auto attack_selection = C::all({menu, actor, C::absent(detail)});
-        graph.fixed_click(prefix + "UnavailableAttack", C::all({menu, actor}), C::any({clear, ended}),
-            {66, 1200}, {prefix + "AttackFallbackDone", "ActorChanged", "Ended", prefix + "AttackTarget0", "UnexpectedPopup"});
-        graph.retry_menu_input(prefix + "UnavailableAttack", C::all({menu, actor}), 1000);
-        graph.stop_if_interrupted_after(prefix + "UnavailableAttack", "combat.attack_outcome_unconfirmed", true);
-        graph.combat_step(prefix + "AttackFallbackDone", attacked,
-            {{"operation", "attack_fallback_confirmed"}, {"index", index}}, {"Terminal"});
-        // Attack and single-target skills share the public targeting recipe.
-        // Only the detail-page requirement differs; target authority stays independent.
-        for (int point = 0; point < 24; ++point) {
-            const auto name = prefix + "AttackTarget" + std::to_string(point);
-            J next{prefix + "AttackFallbackDone", "ActorChanged", "Ended"};
-            next.push_back(point < 23 ? prefix + "AttackTarget" + std::to_string(point + 1) : prefix + "UnavailableAttack");
-            graph.public_step(name, "combat-select-target",
-                {{"candidate_index", point}, {"attack_mode", true}, {"delay_ms", 100}}, next,
-                {{"AdvancedExit", {prefix + "AttackFallbackDone", "ActorChanged", "Ended", "UnexpectedPopup", prefix + "UnavailableAttack"}}},
-                attack_selection);
-        }
+        add_attack(prefix, index);
         const auto position = slot(skill_name);
         const int level = skill.at("skill_lvl");
         if (level < 1 || level > 9)

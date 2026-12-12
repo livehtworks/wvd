@@ -1,5 +1,7 @@
 #include "dungeon_iteration.hpp"
 #include "departure.hpp"
+#include "games/wvd/navigation/harken_exit.hpp"
+#include "games/wvd/vision/location_probes.hpp"
 #include "games/wvd/navigation/dungeon_entry.hpp"
 #include "games/wvd/recovery/boot.hpp"
 
@@ -18,16 +20,17 @@ CompiledWorkflow dungeon_iteration(const WvdTaskPlan &plan, const nlohmann::json
     reward["roi"] = {730, 1330, 170, 270};
     const auto inside = C::any({C::image("dungFlag"), C::image("mapFlag"), C::image("chestFlag"),
                                 C::image("whowillopenit"), reward, C::image("RiseAgain"), J{{"mode", "combat_active"}}});
-    const auto outside = C::all({C::any({C::image("Inn"), C::image("EdgeOfTown"), C::image("returntoTown"),
+    const auto back = plan.snow_search() ? vision::resource("outskirts.return.village", "zh-Hant") : C::image("returntoTown");
+    const auto outside = C::all({C::any({C::image("Inn"), C::image("EdgeOfTown"), back,
                                         C::image("openworldmap"), C::image("returnText"), C::image("worldmapflag")}),
                                  C::absent(inside)});
-    const auto entrance = C::all({C::any({C::image("Inn"), C::image("EdgeOfTown"), C::image("returntoTown"), C::image("openworldmap")}),
+    const auto entrance = C::all({C::any({C::image("Inn"), C::image("EdgeOfTown"), back, C::image("openworldmap")}),
                                   C::absent(inside), C::absent(C::image("worldmapflag")), C::absent(C::image("returnText"))});
     graph.route("Entry", {"Blocked", "AlreadyInside", "Outside"});
     graph.hit_limit("Entry", 32);
     graph.observe("Blocked", {{"mode", "blocking_screen"}}, {"ClearBlocking"});
     graph.hit_limit("Blocked", 32);
-    const auto common = graph.define_child("Common", recovery::clear_common_screens(allow_download));
+    const auto common = graph.define_child("Common", recovery::clear_common_screens(allow_download, recovery::DialoguePolicy::Default, !plan.snow_search()));
     graph.call_child("ClearBlocking", common, {"Entry"});
     graph.hit_limit("ClearBlocking", 32);
     graph.observe("AlreadyInside", inside, {"Traverse"});
@@ -40,7 +43,22 @@ CompiledWorkflow dungeon_iteration(const WvdTaskPlan &plan, const nlohmann::json
     const auto enter = graph.append("Enter", navigation::enter_dungeon(plan, false, allow_download), {"Traverse"});
     graph.route("EnterDungeon", {enter});
     const auto route = graph.define_child("Dungeon", dungeon_workflow);
-    graph.call_child("Traverse", route, {"Terminal"});
-    return graph.finish();
+    if (plan.snow_search()) {
+        const auto leave = graph.define_child("Leave", navigation::leave_harken(true));
+        graph.call_child("Traverse", route, {"ReturnVillage"});
+        graph.call_child("ReturnVillage", leave, {"SupplyDue", "SupplySkipped"});
+        graph.observe_business("SupplyDue", C::business("/city_supply_due", true), {"PrepareSupply"});
+        graph.observe_business("SupplySkipped", C::business("/city_supply_due", false), {"Terminal"});
+        const auto supply = graph.define_child("Supply", prepare_departure(plan, profile, false, allow_download),
+            {"InsideExit"});
+        graph.call_child("PrepareSupply", supply, {"Terminal"});
+    } else graph.call_child("Traverse", route, {"Terminal"});
+    auto result = graph.finish();
+    if (plan.snow_search()) {
+        // 固定楼层复用悬赏的固定地图事件集，保留网络、剧情、加护及伤亡保护。
+        result.random_maze_events = false;
+        result.refresh_images();
+    }
+    return result;
 }
 }

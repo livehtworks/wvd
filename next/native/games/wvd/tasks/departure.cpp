@@ -1,4 +1,5 @@
 #include "departure.hpp"
+#include "games/wvd/vision/location_probes.hpp"
 #include "games/wvd/navigation/world_travel.hpp"
 #include "games/wvd/recovery/boot.hpp"
 #include "games/wvd/supply/inn.hpp"
@@ -11,10 +12,13 @@ CompiledWorkflow prepare_departure(const WvdTaskPlan &plan, const nlohmann::json
     using J = nlohmann::json;
     C graph("tasks.departure." + plan.definition().id, std::chrono::seconds{180});
     const auto world = C::image("worldmapflag"), open = C::image("openworldmap");
-    const auto town = C::image("returntoTown"), prompt = C::image("returnText");
+    const auto town = plan.snow_search() ? vision::resource("outskirts.return.village", "zh-Hant") : C::image("returntoTown"), prompt = C::image("returnText");
     const auto inside = C::any({C::image("dungFlag"), C::image("mapFlag"), C::image("chestFlag"), J{{"mode", "combat_active"}}});
-    const auto city = C::all({C::image("Inn"), C::absent(world), C::absent(C::image("Stay")),
-                              C::absent(C::image("PartyManagementTitle")), C::absent(prompt)});
+    const bool fixed_party = plan.snow_search() && !profile.at("RE_ASSEMBLE_PARTY").get<bool>();
+    const auto city = fixed_party
+        ? C::all({vision::city_screen(), vision::inn_button(), C::absent(world), C::absent(C::image("Stay")), C::absent(prompt)})
+        : C::all({C::image("Inn"), C::absent(world), C::absent(C::image("Stay")),
+                  C::absent(C::image("PartyManagementTitle")), C::absent(prompt)});
     const auto outside = C::all({C::absent(inside), C::absent(world), C::absent(prompt)});
     const auto eot = C::all({outside, C::image("EdgeOfTown"), C::absent(C::image("Inn"))});
     const auto known = C::any({city, world, open, town, prompt, eot, inside});
@@ -25,17 +29,20 @@ CompiledWorkflow prepare_departure(const WvdTaskPlan &plan, const nlohmann::json
     graph.observe("Inside", inside, {"InsideExit"});
     graph.recovery("InsideExit", "departure.already_inside");
     graph.click("Prompt", prompt, prompt, known, {"Dispatch"});
-    graph.observe("PendingInn", C::all({C::image("Stay"), C::absent(C::image("OK")), C::absent(inside)}),
+    graph.observe("PendingInn", C::all({C::image("Stay"), C::absent(plan.snow_search() ? C::image("inn_confirm_zh_hant") : C::image("OK")), C::absent(inside)}),
                     {"PaidBeforeInterruption", "UnconfirmedInn"});
     graph.observe("PaidBeforeInterruption", C::business("/inn_rest_completed", true), {"Rest"});
     graph.observe("UnconfirmedInn", C::business("/inn_rest_completed", false), {"InnUncertain"});
     graph.recovery("InnUncertain", "departure.inn_payment_unconfirmed");
-    graph.observe("City", city, {"PartyDue", "PartyNotDue"});
-    graph.observe("PartyDue", C::business("/party_refresh_due", true), {"Assemble"});
-    graph.observe("PartyNotDue", C::business("/party_refresh_due", false), {"RestDecision"});
-    const auto party = graph.append("Party", supply::assemble_party(), {"PartyConfirmed"});
-    graph.route("Assemble", {party});
-    graph.confirm("PartyConfirmed", "departure.party", "party_reassembled", city, {"RestDecision"});
+    if (fixed_party) graph.observe("City", city, {"RestDecision"});
+    else {
+        graph.observe("City", city, {"PartyDue", "PartyNotDue"});
+        graph.observe("PartyDue", C::business("/party_refresh_due", true), {"Assemble"});
+        graph.observe("PartyNotDue", C::business("/party_refresh_due", false), {"RestDecision"});
+        const auto party = graph.append("Party", supply::assemble_party(), {"PartyConfirmed"});
+        graph.route("Assemble", {party});
+        graph.confirm("PartyConfirmed", "departure.party", "party_reassembled", city, {"RestDecision"});
+    }
     graph.route("RestDecision", force_rest ? J{"AlreadyRested", "NeedsRest"} : J{"OrdinaryRest", "SkipRest"});
     if (force_rest) {
         graph.observe("AlreadyRested", C::business("/inn_rest_completed", true), {"ReadyCity"});

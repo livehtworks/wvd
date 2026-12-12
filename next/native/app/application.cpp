@@ -1665,7 +1665,7 @@ games::tasks::CompiledWorkflow Application::compile_task_graph(const J &request,
                 "BOUNTY_PUBLIC_BOARD_REQUIRES_REVIEW");
             return games::tasks::bounty_cycle(selected, profile, images, library, board,
                 locale);
-        });
+        }, locale);
     preparation["build_task_workflow"] = graph_timer.sample();
     platform::PreparationTimer boot_timer("boot_recovery", observer);
     workflow = games::recovery::with_boot_recovery(workflow, true);
@@ -2270,7 +2270,7 @@ Application::PreparedWorkflow Application::compile_workflow_graph(
     auto values = task_ids.empty() ? stored.at("values")
                                    : effective_profile_values(*task_ids.begin(), stored);
     auto compiled = library.compile(
-        document, [this, &values](const J &parameters) {
+        document, [this, &values, &locale](const J &parameters) {
             const auto binding = parameters.at("binding").get<std::string>();
             if (binding == "combat")
                 return games::combat::fight_encounter(values, available_images_);
@@ -2280,7 +2280,7 @@ Application::PreparedWorkflow Application::compile_workflow_graph(
                     parameters.value("quick", values.at("QUICK_DISARM_CHEST").get<bool>()),
                     parameters.value("seed", 0u));
             const auto &task = catalog_->at(parameters.at("task_id").get<std::string>());
-            const auto plan = games::WvdTaskPlan::parse(task);
+            const auto plan = games::WvdTaskPlan::parse(task, locale);
             const auto stage = parameters.at("stage").get<std::string>();
             if (stage == "prepare")
                 return games::tasks::prepare_departure(plan, values);

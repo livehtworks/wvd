@@ -1,4 +1,5 @@
 #include "dungeon_route.hpp"
+#include "games/wvd/vision/location_probes.hpp"
 #include "games/wvd/vision/chest_probes.hpp"
 #include "games/wvd/combat/encounter.hpp"
 #include "games/wvd/chest/chest.hpp"
@@ -15,6 +16,115 @@ namespace wvd::games::tasks {
 using J = nlohmann::json;
 using C = PipelineCompiler;
 namespace {
+// 只在行程 7 的地图上查箱。自动找箱会改写目的地，继续寻路只沿用原目的地。
+void snow_search(C &graph, const MapTarget &scan, const J &dungeon, const J &map, const J &encounter) {
+    const auto floor = vision::resource("map.snow.r7", "zh-Hant");
+    const auto here = C::all({map, floor});
+    const auto close = vision::resource("dungeon.map.open", "zh-Hant");
+    const auto post = C::any({dungeon, encounter});
+    const auto no_route = vision::resource("navigation.no_route", "zh-Hant");
+    const auto inactive = J{{"mode", "navigation_resume_unavailable"}};
+    auto resume = C::image("resume");
+    resume["roi"] = {680, 220, 135, 150};
+    auto button = C::image("chest_auto");
+    button["roi"] = {760, 280, 140, 140};
+    auto minus = C::image("chest_auto_minus");
+    minus.update({{"roi", button.at("roi")}, {"preprocess", {{"operation", "subtract"}, {"rgb", {90,90,90}}}}});
+    const auto available = C::all({dungeon, button, minus});
+    const auto first = C::business("/chest_search_attempts", 0);
+    const auto retry = C::business("/chest_search_attempts", 1);
+    const auto known = C::business("/chest_search_unknown", false);
+    const auto stopped = J{{"mode", "movement_stopped"}, {"scope", "snow.search"}};
+    const J baseline{{"mode", "region_changed"}, {"channel", "navigation"}, {"roi", {650,25,225,225}}, {"reset", true}};
+    const J stalled{{"mode", "region_stalled"}, {"channel", "navigation"}, {"roi", {650,25,225,225}}};
+    const J events{"Combat", "Chest", "Revive", "Blocked", "HealingPanel"};
+    auto watch = events;
+    for (const auto *node : {"SnowRecorded", "SnowNoRoute", "SnowStalled", "SnowResume", "SnowWait"})
+        watch.push_back(node);
+
+    graph.observe_business("Point0", C::business("/task_step", 0), {"SnowUnknown", "SnowFirst", "SnowMap", "SnowBaseline"});
+    graph.observe_business("SnowUnknown", C::business("/chest_search_unknown", true), {"SnowUncertain"});
+    graph.recovery("SnowUncertain", "navigation.chest_search_unconfirmed");
+    graph.observe_business("SnowFirst", first, {"SnowContinue", "SnowInspect"});
+    graph.observe("SnowContinue", C::all({dungeon, resume, C::absent(inactive)}), {"SnowBaseline"});
+    graph.observe("SnowMap", map, {"SnowClosePending", "SnowWrongFloor"});
+    graph.click("SnowClosePending", here, close, post, {"Combat", "Chest", "Revive", "SnowBaseline"});
+    graph.observe("SnowBaseline", baseline, watch);
+    graph.observe("SnowRecorded", {{"mode", "confirmed_input_result"}, {"classification", "navigation_no_route"},
+        {"consume", true}}, {"SnowInspect"});
+    graph.observe("SnowNoRoute", C::all({dungeon, no_route}), {"SnowInspect"});
+    // 三秒停滞仅允许续走。禁用态还需连续 60 秒没有小地图进展才重新查箱。
+    graph.observe("SnowStalled", C::all({dungeon, stalled, inactive, stopped}), {"SnowInspect"});
+    graph.public_step("SnowResume", "navigation-resume", J::object(), watch, J::object(),
+        C::all({dungeon, resume, C::absent(inactive), stopped}));
+    graph.delay_after("SnowResume", 500);
+    graph.poll("SnowWait", 500, watch, dungeon);
+
+    graph.route("SnowInspect", {"Combat", "Chest", "Revive", "Blocked", "SnowWrongFloor", "SnowScan0", "SnowOpen"});
+    graph.observe("SnowWrongFloor", C::all({map, C::absent(floor)}), {"SnowWrongExit"});
+    graph.recovery("SnowWrongExit", "navigation.snow_floor_unconfirmed");
+    graph.fixed_click("SnowOpen", dungeon, C::any({map, encounter}), {777,150}, {"SnowInspect"});
+    graph.delay_after("SnowOpen", 600);
+    auto icon = C::image("chest");
+    icon["roi"] = scan.regions.at(0);
+    icon["exclude"] = J::array();
+    for (std::size_t i = 1; i < scan.regions.size(); ++i) icon["exclude"].push_back(scan.regions[i]);
+    for (std::size_t i = 0; i < scan.swipes.size(); ++i) {
+        const auto n = std::to_string(i);
+        auto choices = events;
+        choices.push_back("SnowWrongFloor");
+        choices.push_back("SnowFound");
+        choices.push_back("SnowMiss" + n);
+        if (scan.swipes[i]) {
+            const auto &s = *scan.swipes[i];
+            graph.swipe("SnowScan" + n, here, C::any({map, encounter}),
+                {s.from[0], s.from[1], s.to[0], s.to[1]}, choices);
+            graph.delay_after("SnowScan" + n, 1200);
+        } else graph.observe("SnowScan" + n, here, choices);
+        graph.observe("SnowMiss" + n, C::all({here, C::absent(icon)}),
+            {i + 1 < scan.swipes.size() ? "SnowScan" + std::to_string(i + 1) : "SnowEmpty"});
+    }
+    graph.click("SnowFound", C::all({here, icon}), close, post,
+        {"Combat", "Chest", "Revive", "Blocked", "SnowNewTarget", "SnowRetryTarget", "SnowUncertain"});
+    graph.delay_after("SnowFound", 600);
+    // 业务条件只作分派与提交前的授权，坐标必须来自当前画面的按钮。
+    graph.observe("SnowNewTarget", C::all({known, first}), {"Combat", "Chest", "Revive", "SnowChoose"});
+    graph.observe("SnowRetryTarget", C::all({known, retry}), {"Combat", "Chest", "Revive", "SnowRetry"});
+    for (const bool again : {false, true}) {
+        const std::string name = again ? "SnowRetry" : "SnowChoose";
+        graph.click(name, available, button, {{"mode", "auto_route_post"}},
+            {"Combat", "Chest", "Revive", "SnowRecorded", "SnowBaseline"});
+        graph.input_effect(name, again ? "WvdChestSearchRetry" : "WvdChestSearch");
+        graph.hit_limit(name, 1);
+    }
+    // 无箱仅对本次查图有效。续路箭头在明确提示无路时也可能保持高亮。
+    // 只在关图后停稳且旧提示消失时试续一次，遇敌或恢复移动即退出此分支。
+    auto empty = events;
+    for (const auto *node : {"SnowDone", "SnowEmptyResume", "SnowEmptyWait"}) empty.push_back(node);
+    auto closed = events;
+    closed.push_back("SnowEmptyBaseline");
+    graph.click("SnowEmpty", C::all({here, C::absent(icon)}), close, post, closed);
+    graph.observe("SnowEmptyBaseline", C::all({dungeon, baseline}), empty);
+    graph.delay_after("SnowEmpty", 600);
+    graph.confirm("SnowDone", "point.0", "target_completed", C::all({dungeon, inactive, known}), {"Dispatch"}, 0);
+    graph.poll("SnowEmptyWait", 500, empty, dungeon);
+    auto resumed = events;
+    // 续路的首帧往往只有迷宫背景。等新提示或小地图移动，不能把首帧当成已移动。
+    for (const auto *node : {"SnowEmptyRecorded", "SnowEmptyNoRoute", "SnowMoved", "SnowEmptyAwait"})
+        resumed.push_back(node);
+    auto moved = baseline;
+    moved.erase("reset");
+    graph.observe("SnowMoved", C::all({dungeon, moved}), {"SnowBaseline"});
+    graph.poll("SnowEmptyAwait", 400, resumed, dungeon);
+    graph.hit_limit("SnowEmptyAwait", 24);
+    graph.public_step("SnowEmptyResume", "navigation-resume", J::object(), resumed, J::object(),
+        C::all({dungeon, known, resume, C::absent(inactive), C::absent(no_route), stopped}));
+    graph.observe("SnowEmptyRecorded", {{"mode", "confirmed_input_result"}, {"classification", "navigation_no_route"},
+        {"consume", true}}, {"SnowExhausted", "Dispatch"});
+    graph.observe("SnowEmptyNoRoute", C::all({dungeon, no_route}), {"SnowExhausted", "Dispatch"});
+    graph.confirm("SnowExhausted", "point.0", "target_completed", C::all({dungeon, known, C::absent(encounter)}),
+        {"Dispatch"}, 0);
+}
 bool automatic_target(const MapTarget &target) {
     return target.target == "stay" || target.target == "chest_auto" ||
            target.target == "mark_auto" || target.target == "dungFlag";
@@ -163,7 +273,8 @@ CompiledWorkflow traverse_dungeon(const WvdTaskPlan &plan, const J &profile,
     graph.call_child("Resurrect", resurrection, {"Dispatch"});
     graph.hit_limit("Resurrect", 32);
 
-    const auto battle = graph.define_child("Battle", wvd::games::combat::fight_encounter(profile, available_images));
+    const auto battle = graph.define_child("Battle", wvd::games::combat::fight_encounter(
+        profile, available_images, combat::EncounterEnd::Dungeon, plan.snow_search()));
     graph.observe("Combat", combat, {"Fight"});
     graph.call_child("Fight", battle, {"Dispatch"}, {{"blocked", {"Dispatch"}}, {"revive", {"Dispatch"}}, {"chest", {"Dispatch"}}});
     const auto box = graph.define_child("Box", chest_workflow);
@@ -194,6 +305,11 @@ CompiledWorkflow traverse_dungeon(const WvdTaskPlan &plan, const J &profile,
     for (std::size_t i = 0; i < plan.route().size(); ++i) {
         const auto &target = plan.route()[i];
         const auto suffix = std::to_string(i);
+        if (plan.snow_search() && i == 0) {
+            const auto scan = plan.with_route({{"chest"}});
+            snow_search(graph, scan.route().front(), dungeon, map, encounter);
+            continue;
+        }
         const bool automatic = automatic_target(target);
         auto child = automatic ? navigation::auto_route(target.target, target.shortcut_battle)
                                : navigation::reach_map_target(target, plan.floor());
