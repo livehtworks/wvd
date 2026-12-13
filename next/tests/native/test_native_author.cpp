@@ -735,6 +735,20 @@ int snow_route_contract(int argc, char **argv) {
     games::tasks::require_locale_asset_coverage(production, "zh-Hant");
     auto program = games::tasks::compile_native_program(production, J::object(), "snow-route");
     program.validate();
+    const auto &steps = program.definitions.at(program.root_definition).steps;
+    for (const auto *id : {"Task_Enter_Step0Fallback0Present","Task_Enter_Step0Found","Task_Enter_Step1Found"}) {
+        const auto &step = steps.at(id);
+        check(!step.guard && std::holds_alternative<workflow::Input>(step.data) &&
+            std::get<recognition::CustomParameters>(std::get<workflow::Input>(step.data).scene.parameters)
+                .parameters.dump().find("input_clear") != std::string::npos, "SNOW_DUPLICATE_OR_MISSING_GUARD");
+    }
+    {
+        auto guarded = production;
+        guarded.nodes.at("Task_Enter_Step1Found")["observation_args"] = C::image("dungFlag");
+        auto different = games::tasks::compile_native_program(guarded,J::object(),"different-guard");
+        check(different.definitions.at(different.root_definition).steps.at("Task_Enter_Step1Found").guard.has_value(),
+            "AUTHOR_GUARD_LOST");
+    }
     const auto depth_check = [&](auto &&self, const J &value, int depth) -> void {
         check(depth <= 8, "SNOW_CONDITION_DEPTH");
         if (value.is_object()) {
@@ -1872,6 +1886,17 @@ int run_author_cases(int argc, char **argv) {
                 root.route("Entry", {"Call"}); root.call_child("Call", definition, {"Terminal"}, exits);
                 return root.finish();
             };
+            for (const bool quick : {true, false}) {
+                Driver resumed(handoff_root(games::chest::open_chest(4, quick, 1)), profile);
+                resumed.ports.images = {"chest_reward_advance"};
+                resumed.until([&] { return !resumed.ports.inputs.empty(); });
+                resumed.ports.images = {"chestOpening"};
+                resumed.until([&] { return resumed.ports.inputs.size() >= 2; }, 12s);
+                check(resumed.ports.inputs.size() == 2 &&
+                    resumed.ports.commands.back().x == 515 && resumed.ports.commands.back().y == 934 &&
+                    resumed.ports.inputs.back() != resumed.ports.inputs.front(),
+                    "REWARD_TO_DISARM_NOT_RECLASSIFIED:" + J(resumed.ports.inputs).dump());
+            }
             Driver chest_to_battle(handoff_root(games::chest::open_chest(4, true, 1)), profile);
             chest_to_battle.ports.combat = true;
             chest_to_battle.finish();

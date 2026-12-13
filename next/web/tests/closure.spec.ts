@@ -72,6 +72,29 @@ async function fixture(page: Page) {
 const deferred = () => { let resolve!: () => void; const promise = new Promise<void>(done => { resolve = done; }); return { promise, resolve }; };
 async function home(page: Page) { await page.goto('/'); await expect(page.getByRole('button', { name: '开始任务', exact: true })).toBeEnabled(); }
 
+test('启动拒绝与上次停止的输入分开显示', async ({ page }) => {
+  const f = await fixture(page);
+  f.state.run = { run_id: 8, state: 'UserStopped', quiescent: true, previous_run: true,
+    error_code: 'STOP_REQUESTED', step_name: 'Task_Enter_Step1Found', unresolved_inputs: [{ delivery_state: 'Sent' }],
+    submission: { request_id: 'new', task_id: 'DH-7f-auto', target_cycles: 50, state: 'failed', error: 'RUN_REOBSERVATION_REQUIRED' } };
+  await home(page);
+  const bar = page.getByLabel('当前运行会话');
+  await expect(bar).toContainText('启动失败');
+  await expect(bar).toContainText('目标 50 轮');
+  await expect(bar).toContainText('上次运行有 1 次输入结果未确认');
+  await expect(bar).not.toContainText('Task_Enter_Step1Found');
+  await expect(bar).not.toContainText('已完成');
+  await expect(bar).not.toContainText('STOP_REQUESTED');
+  await expect(bar).toContainText('未确认安全页面');
+  f.state.run = { run_id: 0, state: 'Idle', quiescent: true,
+    submission: { request_id: 'first', task_id: 'DH-7f-auto', target_cycles: 50, state: 'failed', error: 'RUN_PREVIOUS_DELIVERY_UNKNOWN' } };
+  await expect(bar).toContainText('送达状态未知');
+  await expect(bar).toContainText('目标 50 轮');
+  await expect(bar).not.toContainText('上次运行');
+  await expect(bar).not.toContainText('已完成');
+  expect(f.writes).toHaveLength(0);
+});
+
 test('全局循环：切换任务和刷新保留设置，深雪支持指定次数和一直循环', async ({ page }) => {
   const f = await fixture(page);
   f.state.handlers.set('POST /api/v1/runs/start', async (route, body) => {

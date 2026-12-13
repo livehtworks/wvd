@@ -1,6 +1,14 @@
 #pragma once
 #include "games/wvd/tasks/execution_publication.hpp"
 #include "storage/run_store.hpp"
+#include "games/wvd/vision/native_recognizers.hpp"
+#include "games/wvd/vision/chest_probes.hpp"
+#include "recognition/service.hpp"
+#include "games/wvd/tasks/run_builder.hpp"
+#include "games/wvd/navigation/dungeon_entry.hpp"
+#include "games/wvd/tasks/locale_assets.hpp"
+#include "games/wvd/tasks/native_program.hpp"
+#include "games/wvd/tasks/quest_catalog.hpp"
 #include <opencv2/imgcodecs.hpp>
 
 namespace execution_publication_contract {
@@ -61,11 +69,22 @@ inline int snow(const fs::path &root, const fs::path &image) {
         const auto marker = cv::imread(path.string());
         marker.copyTo(hud(cv::Rect(name=="dungFlag" ? cv::Point(799,257) : cv::Point(811,340),marker.size())));
     }
-    C compiler("execution.cache.snow");
-    compiler.route("Entry", {"Evidence"});
-    compiler.observe("Evidence", C::any({C::image("dungFlag"),C::image("chest_auto")}), {"Terminal"});
-    const Slot original(data);
-    auto publication = games::tasks::publish_native(compiler.finish(), source, original.destination(),
+    C compiler("navigation.dungeon_entry");
+    compiler.check_policy("navigation", J::array());
+    compiler.route("Entry", {"SelectFloor"});
+    compiler.click("SelectFloor", C::image("dungFlag"), C::image("dungFlag"), C::image("chest_auto"), {"Terminal"});
+    auto graph = compiler.finish();
+    // Include the compiler's implicit input guards in the isolated fixture.
+    for (const auto &asset : graph.images) {
+        const auto relative = "image/" + asset + (asset.ends_with(".png") ? "" : ".png");
+        const auto path = source.root / platform::path_from_utf8(relative);
+        if (fs::exists(path)) continue;
+        fs::create_directories(path.parent_path());
+        fs::copy_file(fs::path("packs/wvd") / platform::path_from_utf8(relative),path);
+        source.files.push_back({relative,platform::file_sha256(path)});
+    }
+    const Slot original(data, games::tasks::run_admission());
+    auto publication = games::tasks::publish_native(graph, source, original.destination(),
         J::object(), J::object(), nullptr, {}, {}, {}, [&](const auto &rev){original.prepare(rev);});
     const auto revision = publication.program.revision;
     const J meta{{"engine_kind","wvd_native"},{"game_id","wvd"},{"device_id","device"},{"viewport","900x1600"},
@@ -78,17 +97,20 @@ inline int snow(const fs::path &root, const fs::path &image) {
     for (auto key : {"pending_combat","pending_chest","healing_delivery_unknown","healing_active",
                      "chest_search_unknown","revival_pending","death_prompt_pending","lifecycle_recovery_active"})
         facts[key]=false;
-    const std::string path = R"([{"native_node":"Task_Enter_Step1Found"}])";
+    const std::string path = R"([{"native_node":"SelectFloor"}])";
     J tap{{"source_path",path},{"action_epoch",3},{"basis_epoch",2},{"basis_frame",6},{"attempts",1},
         {"captured_at_ns",10},{"submitted_at_ns",11},{"connection_generation",1},{"device_id","device"},
         {"instance_id","2"},{"instance_created_identity","created"},{"delivery_unknown",false},{"delivery_state","Sent"}};
-    J exec{{"source_path",path},{"step_id","Task_Enter_Step1Found@await"},{"wait_state","input_result"},
+    J exec{{"source_path",path},{"step_id","SelectFloor@await"},{"wait_state","input_result"},
         {"check_group","navigation"},{"phase","business"},{"active_event",nullptr},{"observation_recovery",nullptr}};
+    exec["current_block"]="Entry";
+    exec["last_selection"]={{"definition","Entry"},{"from","SelectFloor"},{"to","SelectFloor@await"},{"source_path",path}};
     const auto receipt = store.directory()/"result.json";
+    bool stopped = false;
     auto save = [&](J pending) {
         exec["pending_inputs"]=pending;
-        write(receipt,{{"business",facts},{"completed_business_units",0},{"run_id",1},{"state","Failed"},
-            {"reason","RECOGNITION_RESOURCE_PRESSURE"},{"unresolved_inputs",pending},{"execution",exec},
+        write(receipt,{{"business",facts},{"completed_business_units",0},{"run_id",1},{"state",stopped ? "UserStopped" : "Failed"},
+            {"reason",stopped ? "STOP_REQUESTED" : "RECOGNITION_RESOURCE_PRESSURE"},{"unresolved_inputs",pending},{"execution",exec},
             {"quiescent",true},{"details_complete",true},{"result_saved",true},{"storage_error",""},{"secondary_errors",J::array()}});
     };
     devices::RawFrame raw;
@@ -97,20 +119,20 @@ inline int snow(const fs::path &root, const fs::path &image) {
     raw.backend="fixture"; raw.display_rotation=0; raw.foreground_application="jp.co.drecom.wizardry.daphne";
     int captures=0;
     bool stale=false;
-    Slot slot(data,[&] {
+    Slot slot(data,games::tasks::run_admission([&] {
         ++captures;
         raw.captured_at=raw.capture_finished_at=std::chrono::steady_clock::now();
         if (stale) raw.captured_at-=std::chrono::seconds(1);
         return raw;
-    });
-    auto block = [&] { rejects([&]{slot.prepare(revision);},"EXECUTION_PUBLICATION_UNSETTLED"); };
+    }));
+    auto block = [&](const char *reason="RUN_REOBSERVATION_REQUIRED") { rejects([&]{slot.prepare(revision);},reason); };
     save(J::array({tap}));
-    rejects([&]{original.prepare(revision);},"EXECUTION_PUBLICATION_UNSETTLED");
-    rejects([&]{slot.prepare(std::string(64,'a'));},"EXECUTION_PUBLICATION_UNSETTLED");
-    auto unknown=tap; unknown["delivery_unknown"]=true; save(J::array({unknown})); block();
-    save(J::array({tap,tap})); block();
-    facts["inn_payment_pending"]=true; save(J::array({tap})); block(); facts["inn_payment_pending"]=false;
-    exec["step_id"]="Other@await"; save(J::array({tap})); block(); exec["step_id"]="Task_Enter_Step1Found@await";
+    rejects([&]{original.prepare(revision);},"RUN_REOBSERVATION_REQUIRED");
+    rejects([&]{slot.prepare(std::string(64,'a'));},"RUN_PREVIOUS_REVISION_MISMATCH");
+    auto unknown=tap; unknown["delivery_unknown"]=true; save(J::array({unknown})); block("RUN_PREVIOUS_DELIVERY_UNKNOWN");
+    save(J::array({tap,tap})); block("RUN_PREVIOUS_INPUT_PROTECTED");
+    facts["inn_payment_pending"]=true; save(J::array({tap})); block("RUN_PREVIOUS_EFFECT_UNSETTLED"); facts["inn_payment_pending"]=false;
+    exec["step_id"]="Other@await"; save(J::array({tap})); block("RUN_PREVIOUS_RECEIPT_INVALID"); exec["step_id"]="SelectFloor@await";
     save(J::array({tap}));
     need(captures==0,"INVALID_PRIOR_RECEIPT_REACHED_DEVICE");
     const auto hash=platform::file_sha256(receipt);
@@ -126,14 +148,145 @@ inline int snow(const fs::path &root, const fs::path &image) {
         need(!raw.encoded.empty(),"EMPTY_FRAME_FIXTURE");
     }
     slot.prepare(revision);
+    need(platform::file_sha256(receipt)==hash,"FAILED_RECEIPT_CHANGED");
+    stopped = true;
+    facts["pending_combat"]=true; save(J::array({tap})); block("RUN_PREVIOUS_INPUT_PROTECTED");
+    facts["pending_combat"]=false;
+    save(J::array({tap}));
+    const auto stopped_hash=platform::file_sha256(receipt);
+    slot.prepare(revision);
     auto next=meta; next["request_id"]="second";
     storage::RunStore resumed(data/"runs","isolated",2,next);
     stale=true;
-    rejects([&]{slot.bind(resumed.directory(),"second",revision);},"EXECUTION_PUBLICATION_UNSETTLED");
+    rejects([&]{slot.bind(resumed.directory(),"second",revision);},"RUN_REOBSERVATION_REQUIRED");
     stale=false;
-    slot.bind(resumed.directory(),"second",revision);
-    need(platform::file_sha256(receipt)==hash && captures==7,"OLD_RUN_MUTATED_OR_BIND_NOT_RECHECKED");
+    auto undo = slot.bind(resumed.directory(),"second",revision);
+    need(platform::file_sha256(receipt)==stopped_hash && captures==8,"OLD_RUN_MUTATED_OR_BIND_NOT_RECHECKED");
+    undo();
+    publication.bundle.lease.reset();
+    publication.ownership.reset();
+    graph.authoring["changed"] = true;
+    auto replacement = games::tasks::publish_native(graph,source,slot.destination(),J::object(),J::object(),
+        nullptr,{}, {}, {},[&](const auto &rev){slot.prepare(rev);});
+    const auto newer = replacement.program.revision;
+    need(newer!=revision, "REVISION_UNCHANGED");
+    next["request_id"]="third"; next["program_revision"]=newer;
+    storage::RunStore third(data/"runs","isolated",3,next);
+    stale=true;
+    rejects([&]{slot.bind(third.directory(),"third",newer);},"RUN_REOBSERVATION_REQUIRED");
+    stale=false;
+    auto rollback=slot.bind(third.directory(),"third",newer);
+    rollback();
+    save(J::array({unknown}));
+    rejects([&]{slot.prepare(newer);},"EXECUTION_PUBLICATION_RUN_MISMATCH");
+    save(J::array({tap}));
+    slot.bind(third.directory(),"third",newer);
+    replacement.ownership->accept();
+    need(platform::file_sha256(receipt)==stopped_hash && captures==12,"REPLACEMENT_LOST_PROOF");
     std::cout << "PASS fresh dungeon HUD on same device, unchanged receipt, prepare and bind guards\n";
+    return 0;
+}
+// Offline replay only. No device connection, publisher mutation or worker.
+inline int recorded(const fs::path &root) {
+    using namespace wvd;
+    const auto read = [&](const char *name) { return J::parse(std::ifstream(root/name)); };
+    const auto run=read("run.json"), result=read("result.json");
+    const auto &tap=result.at("unresolved_inputs").at(0);
+    auto lease=platform::BundleLease::open_publication(root/"bundle");
+    const auto &revision=lease->revision();
+    const auto admission = [&](const char *name, const J &receipt) {
+        auto guard=games::tasks::run_admission([&] {
+            devices::RawFrame frame;
+            frame.device_id=tap.at("device_id"); frame.viewport_id="900x1600"; frame.size={900,1600};
+            frame.instance_id=tap.at("instance_id"); frame.instance_created_identity=tap.at("instance_created_identity");
+            frame.connection_generation=9; frame.foreground_application="jp.co.drecom.wizardry.daphne";
+            frame.display_rotation=0; frame.backend="isolated";
+            std::ifstream input(root/name, std::ios::binary);
+            frame.encoded.assign(std::istreambuf_iterator<char>(input),{});
+            need(!frame.encoded.empty(),"RECORDED_FRAME_MISSING");
+            frame.captured_at=frame.capture_finished_at=std::chrono::steady_clock::now();
+            return frame;
+        });
+        try { guard(run,receipt,root/"bundle",std::string(64,'f'),false); }
+        catch (const std::exception &e) { throw std::runtime_error(std::string(e.what())+":"+name); }
+    };
+    rejects([&]{admission("smith.jpg",result);},"RUN_REOBSERVATION_REQUIRED");
+    admission("city.png",result);
+    admission("dungeon.png",result);
+    auto timeout=result;
+    timeout["state"]="Interrupted"; timeout["outcome_category"]="external_blocked";
+    timeout["reason"]="NAVIGATION_PAGE_UNCONFIRMED";
+    admission("dungeon.png",timeout);
+    timeout["reason"]="party.low_willpower_manual_required";
+    rejects([&]{admission("dungeon.png",timeout);},"RUN_PREVIOUS_INPUT_PROTECTED");
+    auto title=result;
+    auto &exec=title["execution"];
+    const auto program=J::parse(lease->bytes("program/flow.json"));
+    const auto &input=program.at("definitions").at("ReconnectBoot_Entry").at("steps").at("ReconnectBoot_Title");
+    exec["source_path"]=input.at("source_path");
+    exec["step_id"]=input.at("next").at(0);
+    exec["current_block"]="ReconnectBoot_Entry";
+    exec["check_group"]=input.at("check_group");
+    exec["last_selection"]={{"definition",exec["current_block"]},{"from",input.at("id")},{"to",exec["step_id"]},{"source_path",exec["source_path"]}};
+    exec["active_event"]={{"event_id","wvd-bound-device-restarted"},{"handler_entry",exec["step_id"]}};
+    title["unresolved_inputs"][0]["source_path"]=exec["source_path"];
+    exec["pending_inputs"]=title["unresolved_inputs"];
+    games::tasks::run_admission()(run,title,root/"bundle",revision,false);
+    exec["active_event"]["handler_entry"]="other";
+    rejects([&]{games::tasks::run_admission()(run,title,root/"bundle",revision,false);},"RUN_PREVIOUS_INPUT_PROTECTED");
+    recognition::Bundle bundle{lease->root(),revision,{}, {},lease};
+    for (const auto &[name,hash]:lease->manifest()) bundle.files.push_back({name,hash});
+    recognition::Service service(bundle, games::vision::native_handlers(J::object(),"zh-Hant"));
+    contracts::FrameEnvelope frame;
+    frame.identity.device_id="recorded"; frame.identity.game_id="wvd";
+    frame.identity.pack_revision=revision; frame.identity.viewport_id="900x1600";
+    frame.identity.generation=frame.identity.connection_generation=1;
+    frame.identity.raw_size=frame.identity.recognition_size={900,1600};
+    const auto load_frame = [&](const std::string &name) {
+        const auto pixels=cv::imread((root/name).string());
+        need(pixels.size()==cv::Size(900,1600),"INVALID_RECORDED_FRAME");
+        ++frame.identity.frame_id;
+        frame.identity.captured_at=frame.identity.capture_finished_at=std::chrono::steady_clock::now();
+        frame.raw_bgr=std::make_shared<const std::vector<std::uint8_t>>(pixels.data,pixels.data+pixels.total()*3);
+    };
+    games::WvdQuestCatalog quests(J::parse(std::ifstream("packs/wvd/parameters/legacy-quests.json")));
+    auto graph=games::navigation::enter_dungeon(games::WvdTaskPlan::parse(quests.at("DH-7f-auto"),"zh-Hant"));
+    games::tasks::localize_task_assets(graph,J::parse(std::ifstream("resources/authoring/semantic-assets.json")),"zh-Hant");
+    const auto entry=games::tasks::compile_native_program(graph,J::object(),revision);
+    const auto &steps=entry.definitions.at(entry.root_definition).steps;
+    const auto &floor_input=std::get<workflow::Input>(steps.at("Step1Found").data);
+    const auto &post=std::get<workflow::AwaitResult>(steps.at("Step1Found@await").data).condition;
+    const auto &menu=std::get<workflow::AwaitResult>(steps.at("Step0Fallback0Present@await").data).condition;
+    const auto expect=[&](const recognition::Request &request,bool hit,const char *stage) {
+        auto result=service.evaluate(frame,frame.identity,request);
+        if (result.outcome!=(hit ? contracts::RecognitionOutcome::Hit : contracts::RecognitionOutcome::NoHit))
+            throw std::runtime_error(std::string(stage)+":"+result.error_code);
+        return result;
+    };
+    load_frame("city.png");
+    expect(menu,false,"MENU_STILL_OPEN");
+    load_frame("list.png");
+    expect(menu,true,"MENU_CHANGED");
+    expect(floor_input.scene,true,"R7_LIST");
+    auto target=expect(floor_input.target,true,"R7_TARGET");
+    need(target.center && target.center->x==655 && target.center->y==702,"R7_CLICK_POSITION");
+    expect(post,false,"LIST_NOT_ARRIVAL");
+    load_frame("smith.jpg");
+    expect(floor_input.scene,false,"SHOP_NOT_LIST");
+    expect(post,false,"SHOP_NOT_ARRIVAL");
+    load_frame("dungeon.png");
+    expect(post,true,"DUNGEON_ARRIVAL");
+    for (const std::string name : {"animation.png","disarm.png","reward.png"}) {
+        load_frame(name);
+        for (const auto *phase : {"reward","disarm"}) {
+            const auto observed=service.evaluate(frame,frame.identity,{phase,"1",{0,0,900,1600},
+                recognition::CustomParameters{"WvdVision",games::vision::chest_phase(phase)}});
+            const bool expected=name==std::string(phase)+".png";
+            if (observed.outcome!=(expected ? contracts::RecognitionOutcome::Hit : contracts::RecognitionOutcome::NoHit))
+                throw std::runtime_error("CHEST_STAGE_MISMATCH:"+name+":"+phase+":"+observed.error_code);
+        }
+    }
+    std::cout<<"PASS recorded stopped transition, city/dungeon vs shop, title provenance, R7 menu/target/arrival, animation/disarm/reward\n";
     return 0;
 }
 inline int run(const fs::path &root) {
@@ -147,7 +300,7 @@ inline int run(const fs::path &root) {
     compiler.route("Entry", {"Terminal"});
     auto workflow = compiler.finish();
     const auto data = root / "data";
-    const games::tasks::ExecutionPublication slot(data);
+    const games::tasks::ExecutionPublication slot(data, games::tasks::run_admission());
     fs::create_directories(data / "published/old-history");
     write(data / "published/old-history/keep.json", {{"old", "untouched"}});
     const auto old_hash = platform::file_sha256(data / "published/old-history/keep.json");
@@ -230,7 +383,7 @@ inline int run(const fs::path &root) {
         }
         auto unknown = terminal; unknown["unresolved_inputs"] = J::array({{{"delivery", "Unknown"}}});
         write(store.directory() / "result.json", unknown);
-        rejects([&] { slot.prepare(revision); }, "EXECUTION_PUBLICATION_UNSETTLED");
+        rejects([&] { slot.prepare(revision); }, "RUN_PREVIOUS_DELIVERY_UNKNOWN");
         auto title = terminal;
         title["state"] = "UserStopped";
         title["reason"] = "STOP_REQUESTED";
@@ -242,7 +395,7 @@ inline int run(const fs::path &root) {
         title["unresolved_inputs"] = J::array({J{{"delivery_state","Sent"},{"delivery_unknown",false},
             {"source_path",R"([{"native_node":"ReconnectBoot_Title"}])"}}});
         write(store.directory() / "result.json", title);
-        slot.prepare(revision);
+        rejects([&] { slot.prepare(revision); }, "RUN_PREVIOUS_");
         for (int fault = 0; fault < 5; ++fault) {
             auto bad = title;
             if (fault == 0) bad["unresolved_inputs"][0]["delivery_unknown"] = true;
@@ -251,11 +404,11 @@ inline int run(const fs::path &root) {
             if (fault == 3) bad["business"]["pending_chest"] = true;
             if (fault == 4) bad["state"] = "Completed";
             write(store.directory() / "result.json", bad);
-            rejects([&] { slot.prepare(revision); }, "EXECUTION_PUBLICATION_UNSETTLED");
+            rejects([&] { slot.prepare(revision); }, "RUN_PREVIOUS_");
         }
         auto pending = terminal; pending["business"]["inn_payment_pending"] = true;
         write(store.directory() / "result.json", pending);
-        rejects([&] { slot.prepare(revision); }, "EXECUTION_PUBLICATION_UNSETTLED");
+        rejects([&] { slot.prepare(revision); }, "RUN_PREVIOUS_EFFECT_UNSETTLED");
         auto mismatch = terminal; mismatch["run_id"] = 22;
         write(store.directory() / "result.json", mismatch);
         rejects([&] { slot.prepare(revision); }, "EXECUTION_PUBLICATION_RUN_MISMATCH");
@@ -294,7 +447,7 @@ inline int reopen(const fs::path &root) {
     need(proof.at("passed") == true && proof.at("device_inputs") == 0, "EXECUTION_SLOT_PROOF_REQUIRED");
     const auto state = root / "data/execution-publication/state.json";
     const auto before = wvd::platform::file_sha256(state);
-    wvd::games::tasks::ExecutionPublication(root / "data").prepare(proof.at("current_revision").get<std::string>());
+    wvd::games::tasks::ExecutionPublication(root / "data", wvd::games::tasks::run_admission()).prepare(proof.at("current_revision").get<std::string>());
     need(wvd::platform::file_sha256(state) == before, "REOPEN_REWROTE_STATE_OR_REPLAYED_RUN");
     return 0;
 }

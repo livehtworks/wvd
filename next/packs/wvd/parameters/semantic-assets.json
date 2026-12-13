@@ -1304,7 +1304,7 @@
       "label": "宝箱奖励对话页",
       "category": "事件/宝箱",
       "role": "observation",
-      "condition": {"mode": "template", "image": "chest_reward_advance", "threshold": 0.8,
+      "condition": {"mode": "template", "image": "chest_reward_advance", "threshold": 0.9,
                     "roi": [730, 1330, 170, 270]},
       "validation": "REAL_FRAME_REPORTED",
       "source": "2026-09-24 MuMu 900x1600；取右下继续箭头，不含道具名和图片"

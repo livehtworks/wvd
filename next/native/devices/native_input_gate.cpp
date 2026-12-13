@@ -197,6 +197,13 @@ InputReceipt NativeInputGate::submit(const contracts::Command &command,
             return {InputDisposition::Rejected, next_epoch, {}, "INPUT_CONTEXT_CHANGED"};
         }
         if (stopped()) return {InputDisposition::Rejected, next_epoch, {}, "STOP_REQUESTED"};
+        // Metadata reads can themselves consume the remaining frame budget.
+        if (policy_.max_frame_age.count() > 0 &&
+            std::chrono::steady_clock::now() - frame.captured_at > policy_.max_frame_age) {
+            std::lock_guard lock(mutex_);
+            ++counts_.rejected;
+            return {InputDisposition::Rejected, next_epoch, {}, "INPUT_EVIDENCE_EXPIRED"};
+        }
         {
             std::lock_guard lock(mutex_);
             ++counts_.backend_called;

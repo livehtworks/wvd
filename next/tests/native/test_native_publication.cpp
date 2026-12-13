@@ -53,6 +53,8 @@ int main(int argc, char **argv) {
         if ((argc == 3 || argc == 4) && std::string(argv[1]) == "--snow-entry")
             return execution_publication_contract::snow(fs::absolute(wvd::platform::path_from_utf8(argv[2])),
                 argc == 4 ? wvd::platform::path_from_utf8(argv[3]) : fs::path{});
+        if (argc == 3 && std::string(argv[1]) == "--recorded-admission")
+            return execution_publication_contract::recorded(fs::absolute(wvd::platform::path_from_utf8(argv[2])));
         if (argc == 3 && std::string(argv[1]) == "--execution-slot")
             return execution_publication_contract::run(fs::absolute(wvd::platform::path_from_utf8(argv[2])));
         if (argc == 3 && std::string(argv[1]) == "--execution-slot-reopen")

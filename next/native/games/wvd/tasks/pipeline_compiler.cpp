@@ -676,7 +676,9 @@ void PipelineCompiler::action(const std::string &name, const J &scene, const J &
         params.update({{"target_offset", offset}, {"clip_target_to_area", true}});
     add(name, {{"observation", "Registered"},
                {"recognizer", "WvdVision"},
-               {"observation_args", guarded_scene},
+               // Share the normalized condition. The native compiler retains
+               // distinct author guards, but evaluates this scene only once.
+               {"observation_args", params.at("scene_recognition").at("parameters")},
                {"roi", {0, 0, 900, 1600}},
                {"operation", "Registered"},
                {"binding", "Input"},

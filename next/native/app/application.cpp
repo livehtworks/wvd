@@ -1605,7 +1605,16 @@ Application::J Application::run_status() const {
                                          ? J(nullptr) : J(active_workflow_revision_);
         value["submission"] = submission_;
         value["busy"] = run_active() || task_session_active_ || operation_.value("state", "idle") == "running";
-        value["repeat"] = repeat_status_;
+        const auto request = submission_.is_object() ? submission_.value("request_id", "") : view.request_id;
+        value["previous_run"] = snapshot.run_id != 0 && !request.empty() && active_session_request_id_ != request;
+        if (submission_.is_object() && submission_intent_.is_object() && submission_intent_.contains("request")) {
+            const auto &intent = submission_intent_.at("request");
+            value["submission"]["target_cycles"] = intent.value("repeat_count", J(nullptr));
+            value["submission"]["task_id"] = intent.value("task_id", J(nullptr));
+        }
+        value["repeat"] = snapshot.run_id != 0 && repeat_status_.is_object() &&
+            repeat_status_.value("request_id", "") == request &&
+            !value.at("previous_run").get<bool>() ? repeat_status_ : J(nullptr);
         value["task_name"] = active_task_name_.empty() ? J(nullptr) : J(active_task_name_);
         value["elapsed_seconds"] = snapshot.quiescent && snapshot.business.is_object()
             ? snapshot.business.value("elapsed_seconds", 0.0) : active_started_
@@ -1725,6 +1734,16 @@ games::tasks::CompiledWorkflow Application::compile_task_graph(const J &request,
     return workflow;
 }
 
+std::function<devices::RawFrame()> Application::admission_capture(std::shared_ptr<devices::DeviceConnection> backend) {
+    if (!backend || backend->offline() || !backend->verified_access()) return {};
+    return [this, backend = std::move(backend)] {
+        require(!stopping_ && !cancel_operation_, "PREPARATION_CANCELLED");
+        auto frame = backend->capture();
+        require(!stopping_ && !cancel_operation_, "PREPARATION_CANCELLED");
+        return frame;
+    };
+}
+
 runtime::NativeRunDefinition Application::assemble_task(const J &request, const J &stored,
     const devices::LifecycleTarget &lifecycle, std::optional<J> frozen_values,
     bool continuation, std::optional<games::tasks::CompiledWorkflow> prepared,
@@ -1761,17 +1780,8 @@ runtime::NativeRunDefinition Application::assemble_task(const J &request, const 
     auto workflow = prepared ? std::move(*prepared) : compile_task_graph(request, task, values, observer);
     games::tasks::require_locale_asset_coverage(workflow, resource_locale);
     const auto request_id = checked_request_id(request);
-    games::tasks::ExecutionPublication::EntryCapture entry_frame;
-    if (!continuation && task_id == "DH-7f-auto" && resource_locale == "zh-Hant" && backend &&
-        !backend->offline() && backend->verified_access()) {
-        entry_frame = [this, backend] {
-            require(!stopping_ && !cancel_operation_, "PREPARATION_CANCELLED");
-            auto frame = backend->capture();
-            require(!stopping_ && !cancel_operation_, "PREPARATION_CANCELLED");
-            return frame;
-        };
-    }
-    const games::tasks::ExecutionPublication execution_publication(paths_.data_root, std::move(entry_frame), match_budget_);
+    const games::tasks::ExecutionPublication execution_publication(paths_.data_root,
+        games::tasks::run_admission(admission_capture(continuation ? nullptr : backend), match_budget_));
     const auto destination = execution_publication.destination();
     const auto portraits = portrait_bundle(values);
     auto publication = games::tasks::publish_native(workflow, author_bundle_,
@@ -1803,7 +1813,7 @@ runtime::NativeRunDefinition Application::assemble_task(const J &request, const 
     definition.policy = {lifecycle.device_id, "wvd", "jp.co.drecom.wizardry.daphne",
         unit.bundle.revision, "900x1600", {900, 1600},
         {contracts::ActionKind::Click, contracts::ActionKind::ClickKey, contracts::ActionKind::Swipe},
-        {}, {"wvd"}, 0ms};
+        {}, {"wvd"}, 2s};
     for (const auto &action : workflow.required_actions) definition.policy.permissions.insert(action_kind(action));
     if (!continuation)
         definition.startup = devices::LifecyclePlan{lifecycle,
@@ -1898,6 +1908,7 @@ Application::J Application::prepare_task(const J &request, const J &stored,
     {
         std::lock_guard lock(mutex_);
         active_workflow_id_ = "task:" + task_id;
+        active_session_request_id_ = task_session_active_ ? repeat_status_.at("request_id").get<std::string>() : request_id;
         active_run_id_ = snapshot.run_id;
         active_workflow_revision_ = stored.at("revision").get<std::string>();
         active_task_name_ = task.source.value("questName", task_id);
@@ -2141,6 +2152,8 @@ void Application::watch_task_session(const J &request, const J &stored, J source
         if (owns_batch) coordinator_->record_batch_release();
         std::lock_guard lock(mutex_);
         repeat_status_["active"] = false;
+        if (repeating && start_signal->load() == 2 && !stopping_ && !cancel_operation_)
+            repeat_status_["state"] = "failed";
         if (repeating && repeat_status_.at("state") != "failed" &&
             repeat_status_.at("state") != "stopped" && repeat_status_.at("state") != "completed") repeat_status_["state"] = "stopped";
         if (handoff_status_.value("state", "") == "watching")
@@ -2267,7 +2280,7 @@ Application::J Application::prepare_workflow(const std::string &flow_id, const J
     std::map<std::string, std::string> pipeline_to_node;
     J source_paths = J::object();
     auto definition = assemble_workflow(request, stored, std::move(document),
-        backend->lifecycle_target(), &pipeline_to_node, library_snapshot, &source_paths, std::move(prepared));
+        backend->lifecycle_target(), &pipeline_to_node, library_snapshot, &source_paths, std::move(prepared), backend);
     const auto ownership = definition.publication_ownership ? definition.publication_ownership->receipt() : nullptr;
     try {
     const auto request_id = definition.request_id;
@@ -2276,6 +2289,7 @@ Application::J Application::prepare_workflow(const std::string &flow_id, const J
     {
         std::lock_guard lock(mutex_);
         active_workflow_id_ = flow_id;
+        active_session_request_id_ = request_id;
         active_run_id_ = snapshot.run_id;
         active_workflow_revision_ = workflow_revision;
         active_task_name_ = workflow_name;
@@ -2356,7 +2370,7 @@ Application::PreparedWorkflow Application::compile_workflow_graph(
 runtime::NativeRunDefinition Application::assemble_workflow(
     const J &request, const J &stored, J document, const devices::LifecycleTarget &lifecycle,
     std::map<std::string, std::string> *pipeline_to_node, const J &library_snapshot, J *source_paths,
-    std::optional<PreparedWorkflow> prepared) {
+    std::optional<PreparedWorkflow> prepared, std::shared_ptr<devices::DeviceConnection> backend) {
     require_preparation_ready();
     if (coordinator_->snapshot().run_id)
         require(coordinator_->collect_finished_worker(), "NATIVE_RUN_ACTIVE_OR_CLEANUP_PENDING");
@@ -2368,7 +2382,8 @@ runtime::NativeRunDefinition Application::assemble_workflow(
     const bool combat_debug = request.value("mode", "workflow") == "combat_debug";
     games::tasks::require_locale_asset_coverage(executable, locale);
     const auto request_id = checked_request_id(request);
-    const games::tasks::ExecutionPublication execution_publication(paths_.data_root);
+    const games::tasks::ExecutionPublication execution_publication(paths_.data_root,
+        games::tasks::run_admission(admission_capture(backend), match_budget_));
     const auto destination = execution_publication.destination();
     const auto provenance = executable.authoring.value("source_paths", J::object());
     const auto portraits = portrait_bundle(values);
@@ -2401,7 +2416,7 @@ runtime::NativeRunDefinition Application::assemble_workflow(
                          "jp.co.drecom.wizardry.daphne", definition.units.front().bundle.revision,
                          "900x1600", {900, 1600},
                          {contracts::ActionKind::Click, contracts::ActionKind::ClickKey,
-                          contracts::ActionKind::Swipe}, {}, {"wvd"}, 0ms};
+                          contracts::ActionKind::Swipe}, {}, {"wvd"}, 2s};
     for (const auto &action : executable.required_actions)
         definition.policy.permissions.insert(action_kind(action));
     definition.startup = devices::LifecyclePlan{lifecycle,

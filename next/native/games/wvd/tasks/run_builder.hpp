@@ -1,5 +1,6 @@
 #pragma once
 #include "pipeline_compiler.hpp"
+#include "execution_publication.hpp"
 #include "quest_catalog.hpp"
 #include "contracts/business_state.hpp"
 #include "contracts/run.hpp"
@@ -7,8 +8,11 @@
 #include <functional>
 #include <set>
 
+namespace wvd::recognition { class MatchBudget; }
 namespace wvd::games::tasks {
 using J = nlohmann::json;
+ExecutionPublication::Admission run_admission(std::function<devices::RawFrame()> capture = {},
+    std::shared_ptr<recognition::MatchBudget> budget = {});
 using BountyBuilder = std::function<CompiledWorkflow(const WvdQuestDefinition &, const J &,
     const std::set<std::string> &)>;
 

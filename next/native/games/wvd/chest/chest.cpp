@@ -29,7 +29,8 @@ tasks::CompiledWorkflow open_chest(int preferred_character, bool quick, std::uin
     graph.public_step("RewardAdvance", "chest-reward-continue", J::object(), {"AfterReward"},
         {{"AdvancedExit", {"AfterReward"}}}, reward);
     // 奖励可能连续多页，也可能直接返回迷宫或自动走到下一个宝箱。
-    graph.route("AfterReward", {"Reward", "Combat", "Revive", "Ambush", "Done", "DoneAtNextChest"});
+    graph.route("AfterReward", {"ResumeDisarm", "Reward", "Combat", "Revive", "Ambush", "Done", "DoneAtNextChest"});
+    graph.observe("ResumeDisarm", vision::chest_phase("disarm"), {quick ? "QuickRoute0" : "Round0"});
     graph.confirm("DoneAtNextChest", "chest.completed", "dungeon_resumed", flag, {"Terminal"});
     graph.observe("Combat", combat, {"CombatExit"});
     graph.handoff("CombatExit", "combat");

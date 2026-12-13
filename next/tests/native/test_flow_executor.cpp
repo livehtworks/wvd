@@ -278,6 +278,36 @@ int main(int argc, char **argv) {
                 workflow::EventRule restart; restart.id = "restart"; restart.detect = scene;
                 restart.handler_definition = "boot"; restart.on_device_restart = true;
                 page.definitions.at("root").events.push_back(restart);
+                {
+                    auto navigation = page;
+                    auto &steps = navigation.definitions.at("root").steps;
+                    steps.at("input").check_group = steps.at("await").check_group = "navigation";
+                    std::get<workflow::AwaitResult>(steps.at("await").data).budget = 30ms;
+                    struct ExpiryPorts final : MenuRetryPorts {
+                        unsigned attempts{};
+                        std::uint64_t expired_frame{};
+                        runtime::Submission submit(const contracts::Command &cmd, const contracts::Observation &scene,
+                            const contracts::Observation &target, contracts::Box area, const std::string &source) override {
+                            if (++attempts == 1) {
+                                expired_frame = target.basis.frame_id;
+                                return {runtime::SubmissionState::Rejected,0,{},"INPUT_EVIDENCE_EXPIRED"};
+                            }
+                            if (target.basis.frame_id <= expired_frame) throw std::runtime_error("STALE_CLICK_REPLAY");
+                            return MenuRetryPorts::submit(cmd, scene, target, area, source);
+                        }
+                    } drift;
+                    runtime::FlowExecutor observed(navigation, drift, 2s);
+                    runtime::TickResult result;
+                    for (int i=0; i<50; ++i) {
+                        result=observed.tick();
+                        if (result.state != runtime::TickState::Progress && result.state != runtime::TickState::Waiting) break;
+                        std::this_thread::sleep_for(5ms);
+                    }
+                    if (result.state != runtime::TickState::ExternalBlocked || result.code!="NAVIGATION_PAGE_UNCONFIRMED" ||
+                        !observed.has_unresolved_input() || drift.epoch!=1 || drift.attempts!=2 ||
+                        observed.progress_snapshot().at("continuous_exception").at("active").get<bool>())
+                        throw std::runtime_error("NAVIGATION_DRIFT_RESTART_OR_REPLAY:" + result.code);
+                }
                 PressurePorts ports; ports.after = ports.transition = true;
                 runtime::FlowExecutor run(page,ports,8s);
                 runtime::TickResult t;

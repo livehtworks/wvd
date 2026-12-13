@@ -107,6 +107,8 @@ LifecycleEnd execute_lifecycle_plan(const LifecyclePlan &plan, LifecyclePort &po
         const auto deadline = std::min(absolute_deadline, std::chrono::steady_clock::now() + plan.step_timeout);
         port.lifecycle_window(deadline);
         unsigned transport_failures = 0;
+        unsigned launches = 0;
+        std::chrono::steady_clock::time_point observe_until{};
         bool operation_done = false;
         while (!operation_done && std::chrono::steady_clock::now() < deadline) try {
         if (cancelled())
@@ -134,12 +136,27 @@ LifecycleEnd execute_lifecycle_plan(const LifecyclePlan &plan, LifecyclePort &po
         if (cancelled())
             return LifecycleEnd::Cancelled;
         if (std::chrono::steady_clock::now() >= deadline) return LifecycleEnd::RetryRequired;
+        if (operation == O::StartApplication && launches) {
+            if (std::chrono::steady_clock::now() < observe_until) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                continue;
+            }
+            if (launches >= 2) {
+                event("lifecycle.retry_required", {{"operation", operation_name},
+                    {"reason", "FOREGROUND_NOT_CONFIRMED"}, {"attempts", launches}});
+                return LifecycleEnd::RetryRequired;
+            }
+            event("lifecycle.backend_retried", {{"operation", operation_name},
+                {"attempt", launches + 1}, {"reason", "FOREGROUND_NOT_CONFIRMED"}, {"state", state_json(before)}});
+        }
         event("lifecycle.backend_called", {{"operation", operation_name}});
         if (cancelled()) return LifecycleEnd::Cancelled;
         if (std::chrono::steady_clock::now() >= deadline) return LifecycleEnd::RetryRequired;
         const auto stop_or_expired = [&] {
             return cancelled() || std::chrono::steady_clock::now() >= deadline;
         };
+        // A timed-out launch consumes the same attempt as an acknowledged one.
+        if (operation == O::StartApplication) ++launches;
         if (!port.execute_lifecycle(operation, plan.target, stop_or_expired)) {
             if (cancelled())
                 return LifecycleEnd::Cancelled;
@@ -149,8 +166,7 @@ LifecycleEnd execute_lifecycle_plan(const LifecyclePlan &plan, LifecyclePort &po
         bool confirmed = false;
         if (cancelled()) return LifecycleEnd::Cancelled;
         if (std::chrono::steady_clock::now() >= deadline) return LifecycleEnd::RetryRequired;
-        auto next_start_retry = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-        unsigned start_attempts = 1;
+        observe_until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
         do {
             if (cancelled())
                 return LifecycleEnd::Cancelled;
@@ -169,20 +185,14 @@ LifecycleEnd execute_lifecycle_plan(const LifecyclePlan &plan, LifecyclePort &po
                     {"reason", "DEVICE_STATE_CHANGED"}, {"state", state_json(after)}});
                 return LifecycleEnd::RetryRequired;
             }
-            // Android can acknowledge am start before the task actually gains
-            // focus. Recheck the bound target before bringing it forward again.
-            if (operation == O::StartApplication && precondition(operation, after) &&
-                std::chrono::steady_clock::now() >= next_start_retry && !stop_or_expired()) {
-                event("lifecycle.backend_retried", {{"operation", operation_name},
-                    {"attempt", ++start_attempts}, {"reason", "FOREGROUND_NOT_CONFIRMED"},
-                    {"state", state_json(after)}});
-                const bool accepted = port.execute_lifecycle(operation, plan.target, stop_or_expired);
-                if (!accepted) event("lifecycle.retry_pending", {{"operation", operation_name},
-                    {"reason", "BACKEND_RETURNED_FALSE"}, {"attempt", start_attempts}});
-                next_start_retry = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            if (operation == O::StartApplication) {
+                if (std::chrono::steady_clock::now() >= observe_until) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                continue;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         } while (std::chrono::steady_clock::now() < deadline);
+        if (!confirmed && operation == O::StartApplication) continue;
         if (!confirmed) {
             event("lifecycle.retry_required", {{"operation", operation_name}, {"reason", "POSTCONDITION_TIMEOUT"}});
             return LifecycleEnd::RetryRequired;
@@ -196,6 +206,9 @@ LifecycleEnd execute_lifecycle_plan(const LifecyclePlan &plan, LifecyclePort &po
                 {"retryable_transport", failure.retryable_transport}, {"attempt", ++transport_failures}});
             if (cancelled()) return LifecycleEnd::Cancelled;
             if (!failure.retryable_transport) throw;
+            if (operation == O::StartApplication && launches &&
+                observe_until < std::chrono::steady_clock::now())
+                observe_until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
             // An intent may have taken effect despite ADB timing out. Re-observe
             // the bound target before any repeat; never replay gameplay inputs.
             const auto wake = std::min(deadline, std::chrono::steady_clock::now() + std::chrono::milliseconds(250));

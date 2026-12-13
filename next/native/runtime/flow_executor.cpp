@@ -367,6 +367,9 @@ TickResult FlowExecutor::route_error(Frame &frame, const workflow::Step &current
     }
     // Continuous recovery may wait only while delivery is known. A previously
     // armed exception timer cannot swallow an Unknown input's original deadline.
+    if (frame.pending && current.check_group == "navigation" && !has_unknown_delivery() &&
+        (code == "FLOW_STAGE_TIMEOUT" || code == "AWAIT_RESULT_TIMEOUT"))
+        return blocked("NAVIGATION_PAGE_UNCONFIRMED");
     if (exception_since_ && !has_unknown_delivery() && (code == "FLOW_STAGE_TIMEOUT" || code == "AWAIT_RESULT_TIMEOUT" ||
         code == "EVENT_RESUME_UNCONFIRMED" || code == "FLOW_HIT_LIMIT_EXHAUSTED"))
         return waiting(250ms);
@@ -926,7 +929,7 @@ std::optional<TickResult> FlowExecutor::retry_pending_input(Frame &frame,
     finish_observation_recovery("input_context_readable");
     if (receipt.state == SubmissionState::Rejected) {
         // 门禁在底层发送前发现焦点/视口变化：本次没有新副作用，保留已有pending和期限。
-        if (receipt.detail == "INPUT_CONTEXT_CHANGED" ||
+        if (receipt.detail == "INPUT_EVIDENCE_EXPIRED" || receipt.detail == "INPUT_CONTEXT_CHANGED" ||
             receipt.detail == "INPUT_CHANNEL_CHANGED_REOBSERVE_REQUIRED") return waiting(250ms);
         return fail("INPUT_REJECTED:" + receipt.detail);
     }
@@ -1352,7 +1355,7 @@ TickResult FlowExecutor::execute_step(Frame &frame, const workflow::Step &curren
         }
         finish_observation_recovery("input_context_readable");
         if (submitted.state == SubmissionState::Rejected) {
-            if (submitted.detail == "INPUT_CONTEXT_CHANGED" ||
+            if (submitted.detail == "INPUT_EVIDENCE_EXPIRED" || submitted.detail == "INPUT_CONTEXT_CHANGED" ||
                 submitted.detail == "INPUT_CHANNEL_CHANGED_REOBSERVE_REQUIRED") {
                 frame.selected_frame.reset(); frame.selected_observation.reset();
                 return reconsider_uncommitted_selection(frame);

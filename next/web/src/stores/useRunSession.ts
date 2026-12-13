@@ -30,8 +30,8 @@ function createSession() {
   const canStart = computed(() => fresh.value && !busy.value && !stopping.value);
   const label = computed(() => !fresh.value ? "状态未知" : stopping.value ? "停止结果待确认" : starting.value ? "提交启动请求" : displayRunState(run.value));
   const error = computed(() => commandError.value || linkError.value ||
-    (run.value?.repeat?.state === "failed" ? run.value.repeat.reason : run.value?.submission?.error) ||
-    run.value?.error_code || run.value?.storage_error || run.value?.secondary_errors?.join("; ") || "");
+    run.value?.submission?.error || (run.value?.repeat?.state === "failed" && run.value.repeat.reason) ||
+    (!run.value?.previous_run && (run.value?.error_code || run.value?.storage_error || run.value?.secondary_errors?.join("; "))) || "");
 
   // 全 App 每种 GET 最多一个在途请求；命令前的旧读取不允许覆盖命令后的状态。
   function refreshRun(): Promise<void> {

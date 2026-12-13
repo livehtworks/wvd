@@ -125,12 +125,13 @@ int main(int argc, char **argv) {
             using namespace wvd;
             struct Backend final : devices::DeviceBackend {
                 unsigned calls{};
-                bool context_valid{true}, channel_ready{true}, expired{}, foreground_lost{};
+                bool context_valid{true}, channel_ready{true}, expired{}, foreground_lost{}, slow_metadata{};
                 int rotation{};
                 bool offline() const override { return true; }
                 bool connect() override { return true; }
                 bool input_channel_ready() const override { return channel_ready; }
                 bool context_matches(const contracts::FrameIdentity &, const std::string &) override {
+                    if (slow_metadata) std::this_thread::sleep_for(std::chrono::milliseconds(25));
                     return context_valid;
                 }
                 devices::RawFrame capture() override {
@@ -161,7 +162,7 @@ int main(int argc, char **argv) {
                     "target-other-frame", "scene-other-device", "target-other-device",
                     "scene-other-instance", "target-other-creation", "scene-other-connection",
                     "wrong-epoch", "wrong-generation", "wrong-pack", "wrong-viewport",
-                    "foreground-lost", "rotation-unknown", "expired-frame", "invalid-area",
+                    "foreground-lost", "rotation-unknown", "expired-frame", "expired-in-metadata", "invalid-area",
                     "scene-forbidden", "capability-denied", "permission-denied", "context-changed",
                     "channel-changed", "stopped", "consumed-frame"}) {
                     Backend backend;
@@ -178,7 +179,8 @@ int main(int argc, char **argv) {
                     if (mode == "scene-forbidden") policy.allowed_scenes.clear();
                     if (mode == "capability-denied") policy.capabilities.clear();
                     if (mode == "permission-denied") policy.permissions.clear();
-                    if (backend.expired) policy.max_frame_age = std::chrono::milliseconds(10);
+                    backend.slow_metadata = mode == "expired-in-metadata";
+                    if (backend.expired || backend.slow_metadata) policy.max_frame_age = std::chrono::milliseconds(10);
                     devices::NativeInputGate gate(backend, policy, 1);
                     contracts::Command command;
                     command.kind = kind;
@@ -403,6 +405,17 @@ int main(int argc, char **argv) {
             if (d::execute_lifecycle_plan(start, delayed, [] { return false; }, events) !=
                     d::LifecycleEnd::ReadyForBoot || delayed.called != 2 || retries != 1)
                 throw std::runtime_error("START_ACK_WITHOUT_FOCUS_NOT_RETRIED");
+        }
+        for (bool timeout : {false, true}) {
+            RecoveryPort stalled;
+            stalled.running = stalled.connected = true;
+            stalled.transient_failures = timeout ? 50 : 0;
+            stalled.start_without_focus = 50;
+            d::LifecyclePlan start{stalled.target, {d::LifecycleOperation::StartApplication}, 1};
+            start.step_timeout = std::chrono::seconds(12);
+            if (d::execute_lifecycle_plan(start, stalled, [] { return false; }, event) !=
+                d::LifecycleEnd::RetryRequired || stalled.called != 2)
+                throw std::runtime_error("UNBOUNDED_APPLICATION_LAUNCH");
         }
         if (!owners.available || !owners.count || owners.count > 8 || owners.examined > 4096)
             throw std::runtime_error("MEMORY_OWNERS_SNAPSHOT_INVALID");

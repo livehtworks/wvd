@@ -132,7 +132,8 @@ export interface RunState extends JsonObject {
     depth:number;resume:{mode:string;node_id?:string};path?:Array<{event_id:string;source_node:string}>};
   suspended_step?: {pipeline_node:string;node_id?:string|null;node_path?:Array<{flow_id:string;node_id:string}>};
   outcome_category?: string;
-  submission?: { request_id: string; kind?: string; state?: string; error?: string | null };
+  previous_run?: boolean;
+  submission?: { request_id: string; kind?: string; state?: string; error?: string | null; task_id?: string | null; target_cycles?: number | null };
   run_id?: string | number; workflow_id?: string; workflow_revision?: string; state?: string; current_node_id?: string;
   failed_node_id?: string; task_name?: string; step_name?: string; started_at?: string; elapsed_seconds?: number;
   result?: string; error_code?: string; message?: string; statistics?: Record<string, string | number>;

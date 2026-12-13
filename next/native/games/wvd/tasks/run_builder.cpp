@@ -1,4 +1,8 @@
 #include "run_builder.hpp"
+#include "games/wvd/vision/location_probes.hpp"
+#include "games/wvd/vision/native_recognizers.hpp"
+#include "platform/windows/bundle_lease.hpp"
+#include "recognition/service.hpp"
 #include "bull_cave.hpp"
 #include "dark_light.hpp"
 #include "dungeon_iteration.hpp"
@@ -24,6 +28,153 @@
 
 namespace wvd::games::tasks {
 using namespace std::chrono_literals;
+
+namespace {
+// Resolve the actual input -> await edge in the sealed program. A label,
+// a task name or a matching screen alone cannot authorize abandonment.
+enum class PriorAction { Protected, Navigation, Title };
+PriorAction prior_action(const J &exec, const J &program) {
+    const auto &edge = exec.at("last_selection");
+    const auto &block = exec.at("current_block");
+    const auto &steps = program.at("definitions").at(block.get<std::string>()).at("steps");
+    const auto &from = steps.at(edge.at("from").get<std::string>());
+    const auto &to = steps.at(exec.at("step_id").get<std::string>());
+    const auto &input = from.at("data");
+    if (edge.at("definition") != block || edge.at("to") != exec.at("step_id") ||
+        edge.at("source_path") != exec.at("source_path") || from.at("source_path") != exec.at("source_path") ||
+        to.at("source_path") != exec.at("source_path") || from.at("next") != J::array({exec.at("step_id")}) ||
+        to.at("data").at("kind") != "await_result" || input.at("kind") != "input" ||
+        !input.value("effect_binding", "").empty() || !input.value("interruption_reason", "").empty() ||
+        (input.at("command").at("kind") != "Click" && input.at("command").at("kind") != "Swipe"))
+        return PriorAction::Protected;
+    const auto &scene = input.at("scene");
+    if (scene.at("binding") != "WvdVision") return PriorAction::Protected;
+    const auto &event = exec.at("active_event");
+    if (event.is_object() && event.value("event_id", "") == "wvd-bound-device-restarted" &&
+        event.at("handler_entry") == exec.at("step_id") &&
+        scene.at("id") == "recovery.boot_ready" && input.at("target").at("parameters").value("image", "") == "boot_title_logo")
+        return PriorAction::Title;
+    if ((exec.at("phase") == "business" || exec.at("phase") == "navigation") && exec.at("active_event").is_null() &&
+        exec.at("check_group") == "navigation" && from.at("check_group") == "navigation" &&
+        (scene.at("id") == "navigation.dungeon_entry" || scene.at("id") == "navigation.auto_route" ||
+         scene.at("id") == "navigation.map_target" || scene.at("id") == "navigation.enter_city" ||
+         scene.at("id") == "navigation.city_to_city" || scene.at("id") == "navigation.world_travel"))
+        return PriorAction::Navigation;
+    return PriorAction::Protected;
+}
+bool valid_receipt(const J &pending, const J &exec, const J &definition) {
+    const auto &tap = pending.front();
+    if (tap.size() != 13 || tap.at("source_path") != exec.at("source_path") || tap.at("delivery_state") != "Sent" ||
+        tap.at("delivery_unknown") != false || tap.at("attempts") != 1 ||
+        tap.at("device_id") != definition.at("device_id")) return false;
+    for (const auto *key : {"basis_frame", "basis_epoch", "action_epoch", "connection_generation",
+                            "captured_at_ns", "submitted_at_ns"})
+        if (!tap.at(key).is_number_unsigned()) return false;
+    if (tap.at("basis_frame") == 0 || tap.at("connection_generation") == 0 ||
+        tap.at("action_epoch") <= tap.at("basis_epoch") || tap.at("captured_at_ns") == 0 ||
+        tap.at("submitted_at_ns") < tap.at("captured_at_ns")) return false;
+
+    return true;
+}
+bool safe_screen(const std::shared_ptr<platform::BundleLease> &lease, const J &tap,
+                 const std::function<devices::RawFrame()> &capture,
+                 const std::shared_ptr<recognition::MatchBudget> &budget) {
+    const auto &revision = lease->revision();
+    recognition::Bundle bundle{lease->root(), revision, {}, {}, lease};
+    for (const auto &[name, hash] : lease->manifest()) bundle.files.push_back({name, hash});
+    recognition::Service service(std::move(bundle), vision::native_handlers(J::object(), "zh-Hant"), budget);
+    const auto start = std::chrono::steady_clock::now();
+    auto raw = capture();
+    if (raw.captured_at < start || raw.capture_finished_at < raw.captured_at ||
+        raw.capture_finished_at > std::chrono::steady_clock::now() || !raw.connection_generation ||
+        raw.foreground_application != "jp.co.drecom.wizardry.daphne" || raw.device_id.empty() ||
+        raw.instance_id.empty() || raw.instance_created_identity.empty() || tap.at("device_id") != raw.device_id ||
+        tap.at("instance_id") != raw.instance_id || tap.at("instance_created_identity") != raw.instance_created_identity ||
+        raw.viewport_id != "900x1600" || raw.size != contracts::Size{900, 1600}) return false;
+    contracts::FrameEnvelope frame;
+    frame.identity = {raw.device_id, "wvd", revision, raw.viewport_id, 1, 1, 0, raw.size, raw.size, raw.captured_at,
+        "BGR8", raw.connection_generation, raw.backend, raw.foreground_application, raw.capture_finished_at,
+        raw.display_rotation, raw.instance_id, raw.instance_created_identity};
+    frame.raw_bgr = std::move(raw.raw_bgr);
+    frame.encoded_image = std::move(raw.encoded);
+    auto hit = [&](const char *name, contracts::Box roi, double threshold = 0.8) {
+        recognition::Request request{name, "1", roi, recognition::TemplateParameters{name, threshold}};
+        return service.evaluate(frame, frame.identity, request).outcome == contracts::RecognitionOutcome::Hit;
+    };
+    const auto available = [&](const std::string &name) { return lease->manifest().contains(std::string("image/") + name + ".png"); };
+    if (available("dungFlag") && available("chest_auto") &&
+        hit("dungFlag.png", {760, 220, 140, 115}) && hit("chest_auto.png", {760, 280, 140, 140})) return true;
+    const auto recognized = [&](const J &condition) {
+        return service.evaluate(frame, frame.identity, {"admission", "1", {0,0,900,1600},
+            recognition::CustomParameters{"WvdVision", condition}}).outcome == contracts::RecognitionOutcome::Hit;
+    };
+    // Cities expose different facilities. Require two independent entry markers.
+    unsigned markers = 0;
+    for (const auto &probe : {vision::inn_button(), vision::temple_button(), vision::guild_button(),
+                              vision::ruins_button(), vision::edge_of_town_button()})
+        if (available(probe.at("image").get<std::string>()) && recognized(probe) &&
+            ++markers == 2) return true;
+    return available("boot_title_logo") && hit("boot_title_logo.png", {100,300,700,470}, .86);
+}
+} // namespace
+
+ExecutionPublication::Admission run_admission(std::function<devices::RawFrame()> capture,
+    std::shared_ptr<recognition::MatchBudget> budget) {
+    return [capture = std::move(capture), budget = std::move(budget)](
+        const J &run, const J &result, const std::filesystem::path &bundle, const std::string &next_revision, bool released) {
+        using Release = ExecutionPublication::Release;
+        const auto &facts = result.at("business");
+        if (handoff_has_unconfirmed_effect(facts) || facts.value("healing_delivery_unknown", false) ||
+            facts.value("chest_search_unknown", false))
+            throw std::runtime_error("RUN_PREVIOUS_EFFECT_UNSETTLED");
+        const bool interrupted = result.at("state") == "Interrupted";
+        const bool navigation_stop = interrupted && result.value("outcome_category","") == "external_blocked" &&
+            result.value("reason","") == "NAVIGATION_PAGE_UNCONFIRMED";
+        if (interrupted && !navigation_stop) throw std::runtime_error("RUN_PREVIOUS_INPUT_PROTECTED");
+        const auto pending = result.value("unresolved_inputs", J::array());
+        const auto exec = result.value("execution", J::object());
+        if (!pending.is_array() || (exec.is_object() && exec.contains("pending_inputs") && exec.at("pending_inputs") != pending))
+            throw std::runtime_error("RUN_PREVIOUS_RECEIPT_INVALID");
+        if (pending.empty()) {
+            if (navigation_stop) throw std::runtime_error("RUN_PREVIOUS_RECEIPT_INVALID");
+            return Release::Complete;
+        }
+        for (const auto &input : pending)
+            if (input.value("delivery_unknown", true) || input.value("delivery_state", "") != "Sent")
+                throw std::runtime_error("RUN_PREVIOUS_DELIVERY_UNKNOWN");
+        if (pending.size() != 1 || result.value("reason", "") == "party.low_willpower_manual_required" ||
+            (!navigation_stop && result.at("state") != "Failed" &&
+            !(result.at("state") == "UserStopped" && result.value("reason", "") == "STOP_REQUESTED")))
+            throw std::runtime_error("RUN_PREVIOUS_INPUT_PROTECTED");
+        for (const auto *key : {"pending_combat", "pending_chest", "healing_active", "revival_pending", "death_prompt_pending"})
+            if (facts.value(key, true)) throw std::runtime_error("RUN_PREVIOUS_INPUT_PROTECTED");
+        const auto &definition = run.at("definition");
+        if (definition.value("game_id","") != "wvd" || definition.value("viewport","") != "900x1600" ||
+            facts.value("run_identity","") != run.at("instance").get<std::string>() + ":" +
+                std::to_string(run.at("run_id").get<std::uint64_t>()) ||
+            result.at("completed_business_units") != 0 || !result.at("secondary_errors").empty() ||
+            exec.at("pending_inputs") != pending || exec.at("wait_state") != "input_result" ||
+            !exec.at("observation_recovery").is_null() || !valid_receipt(pending, exec, definition))
+            throw std::runtime_error("RUN_PREVIOUS_RECEIPT_INVALID");
+        auto lease = platform::BundleLease::open_publication(bundle);
+        if (released) {
+            if (lease->revision() != next_revision) throw std::runtime_error("RUN_PREVIOUS_REVISION_MISMATCH");
+        } else {
+            if (definition.at("program_revision") != lease->revision() ||
+                (result.at("state") == "Failed" && lease->revision() != next_revision))
+                throw std::runtime_error("RUN_PREVIOUS_REVISION_MISMATCH");
+            PriorAction action;
+            try { action = prior_action(exec, J::parse(lease->bytes("program/flow.json"))); }
+            catch (const J::exception &) { throw std::runtime_error("RUN_PREVIOUS_RECEIPT_INVALID"); }
+            if (action == PriorAction::Title && result.at("state") == "UserStopped") return Release::Complete;
+            if (action != PriorAction::Navigation || facts.value("lifecycle_recovery_active", true))
+                throw std::runtime_error("RUN_PREVIOUS_INPUT_PROTECTED");
+        }
+        if (!capture || !safe_screen(lease, pending.front(), capture, budget))
+            throw std::runtime_error("RUN_REOBSERVATION_REQUIRED");
+        return Release::RecheckBeforeBind;
+    };
+}
 
 bool is_bounty_cycle(const std::string &id) {
     return id == "Scorpionesses" || id == "Scorpionesses_plus_6_hands" || id == "jier" || id == "GiantBounty";

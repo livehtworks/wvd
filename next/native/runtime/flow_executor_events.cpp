@@ -108,15 +108,20 @@ std::optional<TickResult> FlowExecutor::check_unexpected(Frame &frame, const wor
     const bool stop_only = has_unknown_delivery();
     // Read-only manual stops must not arm a new automatic restart while the
     // original input still has unknown delivery.
-    if (!stop_only && exception_restart_supported_ && !exception_since_) exception_since_ = Clock::now();
+    // A sent navigation action awaiting its page has its own deadline. Losing
+    // the expected page is not evidence that the application froze.
+    if (frame.pending && current.check_group == "navigation") exception_since_.reset();
+    else if (!stop_only && exception_restart_supported_ && !exception_since_) exception_since_ = Clock::now();
     // 一帧 NoHit 常是动画/加载，不是异常。这里只延迟诊断，不缩短原业务等待预算。
     const auto now = Clock::now();
     const auto &policy = program_.definitions.at(frame.definition).checks;
     const auto debounce = policy ? policy->debounce : 1s;
     const auto interval = policy ? policy->interval : 1s;
+    const bool awaiting_page = frame.pending && current.check_group == "navigation";
     const bool diagnose = force || (now - *frame.no_progress_since >= debounce && now >= frame.next_diagnostic_poll);
     frame.diagnostic_checked = diagnose;
-    if (diagnose) frame.next_diagnostic_poll = now + interval;
+    // Costly diagnostic reads must not consume the delay before the next scan.
+    // Overlay, encounter and forced deadline checks remain independent.
     last_diagnostic_ = {{"source_path", current.source_path}, {"reason", reason},
         {"business_group", current.check_group}, {"checked_groups", nlohmann::json::array()}};
     // 异常先处理，特殊剧情其次；遭遇事件仍是原作用域的正常交接，不能提前全图扫描。
@@ -132,6 +137,8 @@ std::optional<TickResult> FlowExecutor::check_unexpected(Frame &frame, const wor
         last_diagnostic_["checked_groups"].push_back(name);
         if (auto result = check_events(frame, current, image, category)) return result;
     }
+    if (diagnose) frame.next_diagnostic_poll = Clock::now() +
+        (awaiting_page ? std::max(interval, 2500ms) : interval);
     last_diagnostic_["outcome"] = "waiting_for_business_result";
     return std::nullopt;
 }

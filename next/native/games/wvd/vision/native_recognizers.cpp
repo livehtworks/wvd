@@ -678,8 +678,8 @@ J evaluate_chest_phase(const recognition::Bundle &bundle, recognition::Pixels pi
     // prompts remain mandatory counter-evidence, never normal close targets.
     const int wanted = phase == "choose" ? 1 : phase == "opening" ? 2 : phase == "reward" ? 3 : -1;
     int stage = -1;
-    if (wanted >= 0 && observe(stages.at(wanted))) stage = wanted;
-    if (stage < 0) for (const int index : {2, 1, 0, 3})
+    // A frame has one stage, independent of which branch asked first.
+    for (const int index : {2, 1, 0, 3})
         if (observe(stages.at(index))) { stage = index; break; }
     if (stage >= 0) {
         if (observe(J{{"mode", "party_death"}}) || observe(J{{"mode", "party_defeat"}}))

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "source_commit": "6585f4075f5714ab522aa582993860c09af912c1",
-  "revision": "d3365bbcfb2e6333ec7b7ce77e87680b76ef06f2d9ec9c66466a04a01e0fc0dd",
+  "revision": "e097970ccba2d74f66b032bf9fc612e24cd458346a06e42e5e9ea039a6d15162",
   "files": [
     {
       "path": "image/7000G/icantagreewithU.png",
@@ -5003,7 +5003,7 @@
     {
       "path": "parameters/semantic-assets.json",
       "source": "next/resources/authoring/semantic-assets.json",
-      "sha256": "2bcf85e153156fc3cc12882edb6813c838c4a3e494039793df4952364b18ef5b",
+      "sha256": "1173aad18c8a49b9d78ed66698e4b70c32b9f5a45bfd14393df74e2030ff4546",
       "bytes": 89867,
       "source_refs": [
         "authoring:public-flow-1"

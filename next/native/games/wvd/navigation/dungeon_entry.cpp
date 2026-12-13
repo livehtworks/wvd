@@ -183,7 +183,7 @@ tasks::CompiledWorkflow enter_dungeon(const WvdTaskPlan &plan, bool direct_floor
                 const auto image = C::image(pattern->name);
                 graph.route(operation, {name + "Present", name + "Absent"});
                 graph.click(name + "Present", C::all({located_selection(image), C::absent(goal)}),
-                    image, fallback_observed, after);
+                    image, C::any({goal, result, C::all({fallback_observed, C::absent(image)})}), after);
                 graph.delay_after(name + "Present", static_cast<int>(step.interval_seconds * 1000));
                 graph.observe(name + "Absent", C::all({seeking, C::absent(image)}), after);
             } else graph.observe(operation, seeking, after);

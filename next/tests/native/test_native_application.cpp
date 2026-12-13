@@ -171,15 +171,27 @@ struct ApplicationAssemblyTestAccess {
             {"offline-product", "offline-instance", "jp.co.drecom.wizardry.daphne", "", false},
             nullptr, library);
     }
+    static void refused_request(Application &app) {
+        std::lock_guard lock(app.mutex_);
+        if (!app.active_run_id_) app.repeat_status_ = {{"request_id","new"},{"state","failed"},{"completed_cycles",0},{"target_cycles",50}};
+        app.submission_ = {{"state","failed"},{"request_id","new"},{"error","RUN_REOBSERVATION_REQUIRED"}};
+        app.submission_intent_ = {{"kind","task"},{"request",{{"task_id","DH-7f-auto"},{"repeat_count",50}}}};
+    }
     static void watch(Application &app, const std::shared_ptr<devices::DeviceConnection> &backend,
                       const std::string &id) {
-        { std::lock_guard lock(app.mutex_); app.active_run_id_ = app.coordinator_->snapshot().run_id; }
+        {
+            std::lock_guard lock(app.mutex_);
+            app.active_run_id_ = app.coordinator_->snapshot().run_id;
+            app.active_session_request_id_ = id;
+            app.submission_ = {{"state","started"},{"request_id",id},{"run_id",app.active_run_id_}};
+            app.submission_intent_ = {{"kind","task"},{"request",{{"task_id","Scorpionesses"},{"repeat_count",2}}}};
+        }
         app.watch_task_session({{"task_id", "Scorpionesses"}, {"repeat", true}, {"repeat_count", 2}},
             nlohmann::json::object(), nlohmann::json::object(), backend, id, std::make_shared<std::atomic<int>>(1));
     }
     static void watch_budget(Application &app, const std::shared_ptr<devices::DeviceConnection> &backend,
         const std::string &id, const nlohmann::json &stored, const std::string &task) {
-        { std::lock_guard lock(app.mutex_); app.active_run_id_ = app.coordinator_->snapshot().run_id; }
+        { std::lock_guard lock(app.mutex_); app.active_run_id_ = app.coordinator_->snapshot().run_id; app.active_session_request_id_ = id; }
         app.watch_task_session({{"task_id",task},{"resource_locale","zh-Hant"},
             {"repeat",true},{"repeat_count",2}}, stored, app.effective_profile_values(task,stored),
             backend,id,std::make_shared<std::atomic<int>>(1));
@@ -715,7 +727,7 @@ int resource_application_batch(const std::filesystem::path &pack, const std::fil
     first.create_state=[snow](const auto &) { return std::make_unique<CompletedCycle>(!snow); };
     first.operations=std::move(external.operations);
     first.recovery={};first.handoff_ready={};first.logging=logging;
-    const games::tasks::ExecutionPublication execution_slot(data);
+    const games::tasks::ExecutionPublication execution_slot(data, games::tasks::run_admission());
     first.bind_publication = [execution_slot, revision = resources.revision](const auto &run) {
         return execution_slot.bind(run, "batch-first", revision);
     };
@@ -1250,6 +1262,10 @@ int main(int argc, char **argv) {
             auto backend = std::make_shared<OfflineConnection>(std::filesystem::absolute(argv[2]));
             wvd::app::Application app({root / "data", std::filesystem::absolute(argv[2]), {}, std::filesystem::absolute(argv[3])}, backend);
             auto &coordinator = A::coordinator(app);
+            A::refused_request(app);
+            const auto first = call(app, wvd::api::http::verb::get, "/api/v1/runs/current");
+            require_closure(first.at("previous_run") == false && first.at("repeat").is_null() &&
+                first.at("submission").at("target_cycles") == 50, "FAILED_FIRST_REQUEST_DISPLAYED_AS_STARTED");
             std::atomic<bool> entered{false}, release{false};
             auto definition = closure_definition(root / "data/published/stop-release", "stop-release", [&] {
                 entered = true;
@@ -1282,6 +1298,12 @@ int main(int argc, char **argv) {
             const auto boundaries = J::parse(memory);
             for (const auto *phase : {"worker_definition_released", "worker_joined", "heap_resources_optimized", "batch_payloads_released"})
                 require_closure(boundaries.at("samples").contains(phase), "STOP_RELEASE_BOUNDARY_MISSING");
+            A::refused_request(app);
+            const auto refused = call(app, wvd::api::http::verb::get, "/api/v1/runs/current");
+            require_closure(refused.at("previous_run") == true && refused.at("repeat").is_null() &&
+                refused.at("submission").at("target_cycles") == 50 &&
+                refused.at("submission").at("error") == "RUN_REOBSERVATION_REQUIRED" &&
+                refused.at("run_id") == ended.at("run_id"), "FAILED_REQUEST_INHERITED_PRIOR_REPEAT");
             std::ofstream(root / "result.json") << J{{"passed", true}, {"pending", pending},
                 {"ended", ended}, {"memory", boundaries}, {"game_inputs", 0}}.dump(2);
             app.stop();

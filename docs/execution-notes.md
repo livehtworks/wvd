@@ -30,6 +30,7 @@
 - `run_contracts` 与 `source_identity` 排除 docs、next/docs 及各层 README/AGENTS；文档变化不要求重建产品。证据复用仍核产品输入、二进制、依赖和实际验收范围，未证明部分写未验。
 - `--submission-history` 包含真实 65,536 记录容量夹具；只有相关容量/计量改动才运行。普通防重/回读用 `test_native_application --submission-readonly <隔离pack> <quests> <全新data-root>`。单独运行测试也必须自行完成产物收尾，不假定 runner 帮它移动大夹具。
 - 原帧识别使用 manifest 闭合的隔离 pack 和锁定模型；源码 pack 中额外文件不能偷偷放入 BundleLease。`materialize_pack` 只复制清单内成员，模型按 `materialize_recorded_models` 核哈希。独立根应简短，但不能缩短夹具掩盖需要验证的长路径错误。
+- `test_native_publication --recorded-admission <隔离目录>` 从 `next/` 执行。把 `.local/rpt13/rework/fixtures` 中的原流程、回执、资源清单和帧复制到全新隔离目录。按 `bundle/publication-layout.json` 的 `resource_digest` 定位 `.asset-sets/<摘要>/manifest.json`，从匹配的 `dist/wvd-next-snow-pressure/pack` 逐项核对大小与 SHA-256，仅复制清单成员到该清单旁的 `payload/`，缺失或不符时停止。回放结束后可移走临时资源副本。
 - `test_native_author` 窄识图入口从 `next/` 运行；需要公共步骤的入口必须装配 PublicStepScope。需要轨迹的 `WVD_CLOSURE_ROOT` 先创建全新目录；断言输出不等于轨迹已落盘。修改图后重新封存，不复用已移动出的 compiler。
 - DeliveryUnknown 测试必须真实保留未决条件；受控 FlowPorts 默认 settle_observed_input=true，若要证明清理未确认则显式返回 false。故障注入须证明已到真实 HANDLE/输入/期限边界，不靠替身绕过本轮核心链路。
 - Playwright 定向执行使用 `node node_modules/@playwright/test/cli.js test ... --grep ...` 或 `npm exec -- playwright test ... --grep ...`；遗漏分隔符可能跑整个文件。beforeunload 取消不能用等待已取消导航的 reload 超时来判丢草稿；正式草稿页不自动刷新。

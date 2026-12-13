@@ -68,7 +68,9 @@ class Application {
                                              std::map<std::string, std::string> *pipeline_to_node = nullptr,
                                              const J &library_snapshot = J::object(),
                                              J *source_paths = nullptr,
-                                             std::optional<PreparedWorkflow> prepared = std::nullopt);
+                                             std::optional<PreparedWorkflow> prepared = std::nullopt,
+                                             std::shared_ptr<devices::DeviceConnection> backend = {});
+    std::function<devices::RawFrame()> admission_capture(std::shared_ptr<devices::DeviceConnection> backend);
     friend struct ApplicationAssemblyTestAccess;
     contracts::RunSnapshot start_prepared_run(runtime::NativeRunDefinition definition,
                                              const std::shared_ptr<devices::DeviceConnection> &backend);
@@ -147,6 +149,7 @@ class Application {
     std::optional<std::chrono::steady_clock::time_point> frame_captured_at_;
     std::string active_workflow_id_, active_workflow_revision_, active_task_name_;
     std::uint64_t active_run_id_{};
+    std::string active_session_request_id_;
     runtime::MeasurementBarrier measurement_;
     std::optional<std::chrono::steady_clock::time_point> active_started_;
     std::map<std::string, std::string> active_pipeline_to_node_;

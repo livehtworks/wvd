@@ -6,7 +6,8 @@ const session = useRunSession();
 <template>
   <section class="run-diagnostics" aria-label="运行诊断">
     <div v-if="session.deviceError" class="notice warning" role="status">设备状态读取失败：{{ session.deviceError }}</div>
-    <div v-if="session.error || session.run?.error_code || session.run?.message" class="notice error" role="alert">{{ session.error || `${session.run?.error_code ?? ''}: ${session.run?.message ?? ''}` }}</div>
+    <div v-if="session.error || (!session.run?.previous_run && (session.run?.error_code || session.run?.message))" class="notice error" role="alert">{{ session.error || `${session.run?.error_code ?? ''}: ${session.run?.message ?? ''}` }}</div>
+    <div v-if="session.run?.previous_run" class="notice warning">以下步骤、输入和诊断属于上次运行 #{{ session.run.run_id }}，新请求尚未进入执行。</div>
     <div v-if="session.eventError" class="notice error" role="alert">事件日志读取失败：{{ session.eventError }}</div>
     <div v-if="session.run?.unresolved_inputs?.length" class="notice error" role="alert">{{ session.run.unresolved_inputs.length }} 次输入结果未确认，禁止自动重发。</div>
     <div v-if="session.run?.execution?.observation_recovery?.active" class="notice warning" role="status">观察恢复中：{{ session.run.execution.observation_recovery.code }}，{{ session.run.execution.observation_recovery.operation }}</div>
