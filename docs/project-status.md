@@ -4,23 +4,23 @@
 
 ## 产品与交付
 
-- 正式版本基于 `a8bfeba7` 加本地发布工具、任务启动和繁中行程 7 修复。工作台已支持全局次数和一直循环，默认 1 次。
-- 正式包 `next/dist/wvd-next-snow-search/`，EXE SHA256 `2c70707caaecf0406f64df3ad8d19ea20389c07bc879e10a07954bf8ff681c38`。产品输入及文件清单见包内 `DELIVERY_STATUS.json`。
+- 正式包以 `586f9642` 为构建基点，包含启动转场、战后关页和行程 7 停滞判断修复。产品输入 SHA256 前缀为 `ffec827a449ec076`。工作台已支持全局次数和一直循环，默认 1 次。
+- 正式包 `next/dist/wvd-next-snow-stall/`，EXE SHA256 `5e50e5eda4461703fb2bf6d8cb25b33433cd9137a5d58f4b26ad9afd0eb24b28`。产品输入及文件清单见包内 `DELIVERY_STATUS.json`。
 - 正式 data-root：`D:/programcode/python/wvd/next/.local/c11-flow-product/data`；端口 17654。配置、用户流程、请求和运行事实的权威见[数据与接口](../next/docs/data-authority.md)。
-- 实例 `BC626221-1F2F-48C4-A589-0610D296CA5F` 已验证服务身份、页面、配置及工作流。深雪独立实测不计入巨人悬赏。
+- 运行实例、进程创建时间和可执行文件以 `GET /api/v1/service` 为准。深雪独立实测不计入巨人悬赏。
 
 ## 设备与批次
 
 - MuMu 安装 `F:/Applications/MuMuPlayer`，版本 6.8.8.0；原 0/1/2 实例、名称和游戏数据保留。三盘首次开机前 SHA 相同，三实例启动、新建默认 F 盘、原实例 2 游戏页及 WVD IPC 取图已验证。
 - 正式 EMU_PATH 已经 revision CAS 更新为 F 盘 Android 15 EXE；绑定实例 2、ADB `127.0.0.1:16448`、原 VPN 保持。迁移经过归入项目入口中的 Git 历史快照。
 - 独立目标 `giant-200-20261030-a81556d0ff4449fea1fd1294c2779065`：**24/200，剩 176，暂停**。账本 `next/.local/giant-200-20261030/goal-ledger.json`；最后停止半轮不计成功，与其它根目标不合并。
-- 行程 7 独立 100 次请求 `dh7-snow-100-aa9759ee8f33472fb93696fc4becc981` 已从本实例 run 4 启动，单轮验证另计。完成数与终态查工作台和运行回执。
+- 行程 7 独立 100 次请求 `dh7-snow-100-aa9759ee8f33472fb93696fc4becc981` 在实例 `BC626221-1F2F-48C4-A589-0610D296CA5F` 的 run 4–13 成功 10 轮，run 14 超出整轮时限，未计入。实例 `BCD55146-E9BF-43AC-8EA1-E5BE82849EE3` 续跑 90 轮，根请求 `dh7-snow-remaining-27644c932de84c91ae6a999140b2b855`。续段 run 1 从迷宫现场开始，已实测两次停滞只补选一次，返程遇敌、治疗、回村住宿后结算 1 个业务单元，全程无重启。总进度按首段 10 轮加各续段已结算成功数计算。工作台只显示当前请求。续段关联及回执哈希见 `next/.local/rpt13/timeout/continue-*.json`。
 
 ## 已交付与限制
 
-- 繁中深雪行程 7 `DH-7f-auto` 使用已保存的任务覆盖。当前实例 `runs/BC626221-1F2F-48C4-A589-0610D296CA5F/3/result.json` 已核对完整单轮，从城镇直达行程 7，结算 7 战、3 箱、1 次复起，确认无路后返村并完成旅店补给。无开图、无重启。独立无箱提示文字仍待实机命中。
-- 识别资源压力与 MuMu 元数据查询超时均可中断批次。正式打包耗时 20.8 秒，服务切换 5 秒，本次百轮启动的任务发布耗时 12.8 秒。
-- 本地未部署的识别修复已限制倍速模板范围、调整 OCR 临时内存管理并为短时系统提交不足增加有界等待。离线已核对倍速按钮位置、压力等待与输入回执、OCR 结果一致性。正式实例仍使用上面的版本，实机效果待验证。
+- 繁中深雪行程 7 `DH-7f-auto` 使用已保存的任务覆盖。实测回执 `runs/BC626221-1F2F-48C4-A589-0610D296CA5F/3/result.json` 已核对完整单轮，从城镇直达行程 7，结算 7 战、3 箱、1 次复起，确认无路后返村并完成旅店补给。无开图、无重启。独立无箱提示文字仍待实机命中。
+- 识别资源压力与 MuMu 元数据查询超时均可中断批次。本版打包 9.6 秒，服务切换 5.1 秒，均不含依赖核验及编译。
+- 正式版已限制倍速模板范围、调整 OCR 临时内存管理并为短时系统提交不足增加有界等待。离线已核对倍速按钮位置、压力等待与输入回执、OCR 结果一致性。长时间运行中与其他高负载进程共存的效果待验证。
 
 - 新任务、工作流和续轮已统一到单个派生执行槽位；同 revision 复用，退出版本前核终态、未结副作用和租约。requests/runs 仍是原权威，旧 published 未因新修复自动清理。最小回执：`next/.local/retained-evidence/publication-lifecycle.json`。
 - 战斗攻击菜单缺失的停滞检测、选人网格、迟到奖励和同 owner Boot 接续已有修复；下方战斗证据只证明其明确范围，不证明全部故障或长期稳定性已解决。
@@ -29,7 +29,7 @@
 
 ## 当前恢复材料
 
-- 正式符号 `next/.local/deployment-recovery/snow-search/automationd.pdb`，GUID `92997ab5-efb2-4e86-a59a-520d07dca97c`，Age 17。上一包 `next/dist/wvd-next-snow-direct/`，对应恢复目录 `next/.local/deployment-recovery/snow-direct/` 内为 Age 16 符号及已核对的 `pre-deploy.zip`。自动战斗和无路证据见 `next/.local/dh7-zh-261213/`。
+- 正式符号 `next/.local/deployment-recovery/snow-stall/automationd.pdb`，GUID `92997ab5-efb2-4e86-a59a-520d07dca97c`，Age 18。上一包 `next/dist/wvd-next-snow-search/`，对应恢复目录 `next/.local/deployment-recovery/snow-search/` 内为 Age 17 符号及已核对的 `pre-deploy.zip`。自动战斗和无路证据见 `next/.local/dh7-zh-261213/`。
 - 较早的回滚包 `next/dist/wvd-next-native/` 的 EXE SHA256 为 `8203a84e45c921d5f20630f87f5875f85f787aa56d7c96f68e44feba4a9c0753`。对应符号在 `next/.local/deployment-recovery/execution-publication/current-symbols/automationd.pdb`（同 GUID，Age 8），该恢复目录另有旧配置快照。保留 `next/dist/.wvd-next-native.transactions/previous-172152ed442943549bea59583029b8c5` 和原 49ad/284e 必要材料。
 
 ## 未结问题

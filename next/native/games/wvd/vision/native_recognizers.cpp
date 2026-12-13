@@ -1551,10 +1551,20 @@ J evaluate_uncached(const recognition::Bundle &bundle, recognition::Pixels pixel
         if (sample.frame_key == cache.frame_key || now - sample.sampled_at < std::chrono::seconds{1})
             return decision(false, {}, {{"reason", "awaiting_progress_sample"}});
         cv::Mat difference;
-        cv::absdiff(gray, sample.gray, difference);
+        const bool minimap = mode == "region_stalled" && channel == "navigation";
+        if (minimap) {
+            // 半透明小地图会透出场景明暗。只比较局部纹理变化，保留位移产生的边缘。
+            cv::Mat delta, illumination;
+            cv::subtract(gray, sample.gray, delta, cv::noArray(), CV_16S);
+            cv::GaussianBlur(delta, illumination, {0, 0}, 2.0);
+            cv::absdiff(delta, illumination, difference);
+        } else {
+            cv::absdiff(gray, sample.gray, difference);
+        }
         const double changed = double(cv::countNonZero(difference > 20)) / difference.total();
         if (changed > 0.02) sample.changed_at = now;
-        sample.gray = std::move(gray);
+        // 小幅连续滑动应累计到可检测的位移，不能每次采样都丢掉参照帧。
+        if (!minimap || changed > 0.02) sample.gray = std::move(gray);
         sample.sampled_at = now;
         sample.frame_key = cache.frame_key;
         const auto idle_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - sample.changed_at).count();

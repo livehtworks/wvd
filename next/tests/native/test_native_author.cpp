@@ -679,6 +679,41 @@ int snow_route_contract(int argc, char **argv) {
              p.inputs.size() == 3 && p.inputs[2].find("SnowRetry") != std::string::npos &&
              retry_frame >= resume_frame + toast_delay + 6), "SNOW_RESUME_BEFORE_RETRY");
     }
+    // A transient dungeon frame can be followed by the character panel again.
+    // Close it without another heal or search, then require both stall and stop.
+    {
+        auto trial = std::make_unique<Driver>(route, profile);
+        auto &p = trial->ports;
+        p.business.enter_dungeon();
+        const auto corridor = [&] { p.images = {"dungFlag", "chest_auto", "chest_auto_minus"}; };
+        corridor();
+        bool stalled = false, stopped = false;
+        p.semantic_leaf = [&](const J &v) -> std::optional<bool> {
+            const auto mode = v.value("mode", "");
+            if (mode == "auto_route_moving" || mode == "auto_route_post") return p.images.contains("dungFlag");
+            if (mode == "region_changed") return v.value("reset", false);
+            if (mode == "region_stalled") return stalled;
+            if (mode == "movement_stopped") return stopped;
+            if (mode == "ocr") return false;
+            return std::nullopt;
+        };
+        p.after_input = [&](const std::string &path) {
+            if (path.find("CloseCharacter") != std::string::npos) corridor();
+        };
+        trial->until([&] { return trial->executor.current_step_id() == "SnowWait"; });
+        p.images = {"trait"};
+        trial->until([&] { return p.inputs.size() >= 2 && trial->executor.current_step_id() == "SnowWait"; });
+        check(p.inputs.size() == 2 && p.inputs[1].find("CloseCharacter") != std::string::npos &&
+            p.business.field("/chest_search_attempts") == 1, "SNOW_PANEL_REPLAYED_SEARCH");
+        stalled = true;
+        const auto before = p.captures;
+        trial->until([&] { return p.captures > before + 3; });
+        check(p.inputs.size() == 2, "SNOW_STALL_WHILE_MOVING");
+        stopped = true;
+        trial->until([&] { return p.business.field("/task_step") == 1; }, 20s);
+        check(p.inputs.size() == 3 && p.inputs.back().find("SnowRetry") != std::string::npos,
+            "SNOW_STALL_RETRY_LIMIT");
+    }
     auto empty = std::make_unique<Driver>(route, profile);
     auto &ep = empty->ports;
     ep.business.enter_dungeon();
@@ -2988,6 +3023,24 @@ int run_author_cases(int argc, char **argv) {
                 return library.compile_step(id, args, "zh-Hant");
             });
             auto flow = games::recovery::wait_boot_ready(true);
+            {
+                // Only the real wrapper enables the continuous-exception restart clock.
+                games::tasks::PipelineCompiler task("boot.title", 30s);
+                task.route("Entry", {"Terminal"});
+                auto d = std::make_unique<closure::Driver>(games::recovery::with_boot_recovery(task.finish(), true));
+                d->ports.scene("black");
+                auto active = [&] { return d->executor.progress_snapshot().at("continuous_exception").at("active").get<bool>(); };
+                d->until(active);
+                d->ports.images.insert("boot_title_logo");
+                d->until([&] { return d->executor.current_step_id() == "Boot_TitleObservationEnd"; });
+                closure::check(!active() && d->ports.inputs.empty(), "BOOT_TITLE_INHERITED_BLACK_SCREEN_CLOCK");
+                d->until([&] { return d->ports.inputs.size() == 1 && active(); });
+                d->until([&] { return d->ports.inputs.size() == 2; });
+                closure::check(active(), "BOOT_TITLE_RETRY_RESET_EXCEPTION_CLOCK");
+                d->ports.scene("city");
+                d->until([&] { return d->executor.current_step_id() == "Boot_TitleObservationResume"; });
+                closure::check(!active(), "BOOT_TITLE_RESULT_NOT_CONFIRMED");
+            }
             closure::check(!flow.declared_budget, "BOOT_CUMULATIVE_BUDGET_REMAINS");
             closure::check(flow.nodes.at("TitleObservationEnd").at("observation_args") ==
                 flow.nodes.at("Title").at("observation_args"), "BOOT_ACTION_GUARD_LOST");
@@ -3733,7 +3786,7 @@ int run_author_cases(int argc, char **argv) {
             std::cout << "combat progress: recorded idle glow ignored, actor/stats change accepted, real60s deadline PASS\n";
             return 0;
         }
-        if (argc == 3 && std::string(argv[1]) == "--temporal") {
+        if ((argc == 3 || argc == 4) && std::string(argv[1]) == "--temporal") {
             // 只复核本次时序探针的正式Service契约，不运行历史作者图矩阵。
             const auto image = cv::imread(argv[2], cv::IMREAD_COLOR);
             if (image.empty() || image.cols != 900 || image.rows != 1600)
@@ -3776,6 +3829,36 @@ int run_author_cases(int argc, char **argv) {
             frame.identity.captured_at = frame.identity.capture_finished_at = std::chrono::steady_clock::now();
             check_probe(quiet, O::Hit);
             check_probe(quiet, O::Hit); // 输入前复核保持一致。
+            if (argc == 4) {
+                // Two recorded views at the same position under different illumination.
+                const auto lit = cv::imread(argv[3], cv::IMREAD_COLOR);
+                const cv::Rect map(650, 25, 225, 225);
+                if (lit.size() != image.size() || cv::norm(image(map), lit(map), cv::NORM_L1) < map.area() * 15)
+                    throw std::runtime_error("TEMPORAL_LIGHTING_PAIR_INVALID");
+                const auto publish_frame = [&](const cv::Mat &pixels) {
+                    ++frame.identity.frame_id;
+                    frame.identity.captured_at = frame.identity.capture_finished_at = std::chrono::steady_clock::now();
+                    frame.raw_bgr = std::make_shared<const std::vector<std::uint8_t>>(
+                        pixels.data, pixels.data + pixels.total() * pixels.elemSize());
+                };
+                J sample{{"mode", "region_changed"}, {"channel", "navigation"},
+                    {"roi", {650,25,225,225}}, {"reset", true}};
+                publish_frame(image);
+                check_probe(sample, O::Hit);
+                sample.erase("reset");
+                sample["mode"] = "region_stalled";
+                for (int i = 1; i <= 12; ++i) {
+                    std::this_thread::sleep_for(std::chrono::seconds{5});
+                    publish_frame(i % 2 ? lit : image);
+                    check_probe(sample, i < 12 ? O::NoHit : O::Hit);
+                }
+                auto moved = image.clone();
+                image(cv::Rect(642,25,225,225)).copyTo(moved(map));
+                std::this_thread::sleep_for(std::chrono::milliseconds{1100});
+                publish_frame(moved);
+                check_probe(sample, O::NoHit);
+                std::cout << "minimap: 60s lighting-only stall and displacement reset passed\n";
+            }
             std::cout << "temporal: baseline box, fresh-frame settling and same-frame recheck passed\n";
             return 0;
         }

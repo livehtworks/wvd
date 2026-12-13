@@ -193,6 +193,12 @@ tasks::CompiledWorkflow boot_workflow(bool allow_download, bool common, Dialogue
     entry.insert(std::find(entry.begin(), entry.end(), "Ready"), "ContinueNotice");
     page_actions::continue_inn_notice(graph, "ContinueNotice", notice, C::any({notice, ready}), {"Entry"});
     graph.delay_after("ContinueNotice", 300);
+    if (!common) {
+        // 从启动黑屏进入标题页是一次可见转场。仅在选中标题时结束上一段未知等待，
+        // 同页补点仍由原输入回执和连续异常时钟约束。
+        std::replace(entry.begin(), entry.end(), J("Title"), J("TitleArrived"));
+        graph.observe("TitleArrived", title, {"Title", "Entry"});
+    }
     graph.route("Entry", entry);
     // 启动时也可能留在城市普通剧情；只复用已确认的继续箭头，
     // ordinary_story_page 排除选项页，不能由城市背景提前宣布 Ready。

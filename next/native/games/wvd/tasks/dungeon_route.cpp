@@ -37,15 +37,16 @@ void snow_search(C &graph, const J &dungeon, const J &map, const J &encounter) {
     const J stopped{{"mode", "movement_stopped"}, {"scope", "snow.search"}};
     const J baseline{{"mode", "region_changed"}, {"channel", "navigation"}, {"roi", {650,25,225,225}}, {"reset", true}};
     const J stalled{{"mode", "region_stalled"}, {"channel", "navigation"}, {"roi", {650,25,225,225}}};
-    J watch{"Combat", "Chest", "Revive", "Blocked", "SnowUnexpectedMap", "SnowRecorded", "SnowNoRoute",
+    // 关页后的短暂迷宫帧不能保证角色页已退出。重现时沿用补给子图关页，保留找箱次数。
+    J watch{"Combat", "Chest", "Revive", "Blocked", "SnowUnexpectedMap", "HealingPanel", "SnowRecorded", "SnowNoRoute",
             "SnowEmpty", "SnowStalled", "SnowResume", "SnowWait"};
     graph.observe_business("Point0", C::business("/task_step", 0),
-        {"SnowUnknown", "SnowUnexpectedMap", "SnowFirst", "SnowBaseline"});
+        {"SnowUnknown", "SnowUnexpectedMap", "HealingPanel", "SnowFirst", "SnowBaseline"});
     graph.observe_business("SnowUnknown", C::business("/chest_search_unknown", true), {"SnowUncertain"});
     graph.recovery("SnowUncertain", "navigation.chest_search_unconfirmed");
     graph.observe("SnowUnexpectedMap", map, {"SnowMapExit"});
     graph.recovery("SnowMapExit", "navigation.unexpected_map");
-    graph.observe_business("SnowFirst", first, {"Combat", "Chest", "Revive", "SnowChoose", "SnowUnavailable", "SnowWaitButton"});
+    graph.observe_business("SnowFirst", first, {"Combat", "Chest", "Revive", "HealingPanel", "SnowChoose", "SnowUnavailable", "SnowWaitButton"});
     graph.poll("SnowWaitButton", 400, {"Point0"}, dungeon);
     graph.hit_limit("SnowWaitButton", 25);
     // 只有图标本身可见且按钮已灰，才用停稳状态判定无可选目标。
