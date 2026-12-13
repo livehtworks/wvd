@@ -1728,7 +1728,8 @@ games::tasks::CompiledWorkflow Application::compile_task_graph(const J &request,
 runtime::NativeRunDefinition Application::assemble_task(const J &request, const J &stored,
     const devices::LifecycleTarget &lifecycle, std::optional<J> frozen_values,
     bool continuation, std::optional<games::tasks::CompiledWorkflow> prepared,
-    const platform::PreparationObserver &diagnostic, std::uint64_t retained_request_run_bytes) {
+    const platform::PreparationObserver &diagnostic, std::uint64_t retained_request_run_bytes,
+    std::shared_ptr<devices::DeviceConnection> backend) {
     require_preparation_ready();
     if (coordinator_->snapshot().run_id)
         require(coordinator_->collect_finished_worker(), "NATIVE_RUN_ACTIVE_OR_CLEANUP_PENDING");
@@ -1760,7 +1761,17 @@ runtime::NativeRunDefinition Application::assemble_task(const J &request, const 
     auto workflow = prepared ? std::move(*prepared) : compile_task_graph(request, task, values, observer);
     games::tasks::require_locale_asset_coverage(workflow, resource_locale);
     const auto request_id = checked_request_id(request);
-    const games::tasks::ExecutionPublication execution_publication(paths_.data_root);
+    games::tasks::ExecutionPublication::EntryCapture entry_frame;
+    if (!continuation && task_id == "DH-7f-auto" && resource_locale == "zh-Hant" && backend &&
+        !backend->offline() && backend->verified_access()) {
+        entry_frame = [this, backend] {
+            require(!stopping_ && !cancel_operation_, "PREPARATION_CANCELLED");
+            auto frame = backend->capture();
+            require(!stopping_ && !cancel_operation_, "PREPARATION_CANCELLED");
+            return frame;
+        };
+    }
+    const games::tasks::ExecutionPublication execution_publication(paths_.data_root, std::move(entry_frame), match_budget_);
     const auto destination = execution_publication.destination();
     const auto portraits = portrait_bundle(values);
     auto publication = games::tasks::publish_native(workflow, author_bundle_,
@@ -1872,7 +1883,7 @@ Application::J Application::prepare_task(const J &request, const J &stored,
     require(bool(backend), "DEVICE_NOT_CONNECTED");
     backend->set_vpn_required(stored.at("values").at("AUTO_START_CLASH").get<bool>());
     auto definition = assemble_task(request, stored, backend->lifecycle_target(),
-        std::move(frozen_values), handoff_parent.is_object(), std::move(prepared), {}, retained_request_run_bytes);
+        std::move(frozen_values), handoff_parent.is_object(), std::move(prepared), {}, retained_request_run_bytes, backend);
     const auto ownership = definition.publication_ownership ? definition.publication_ownership->receipt() : nullptr;
     try {
     definition.handoff_parent = std::move(handoff_parent);

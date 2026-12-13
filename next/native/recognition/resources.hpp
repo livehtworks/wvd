@@ -76,6 +76,10 @@ std::uint64_t estimate_match_workspace(cv::Size search, cv::Size templ, int chan
                                        bool masked, bool excluded, bool scaled,
                                        bool preprocessed = false);
 
+// Output rows are disjoint. Each input strip includes the template overlap.
+void match_strips(const cv::Mat &search, const cv::Mat &templ, cv::Mat &scores,
+                  const std::atomic<bool> &cancelled, const cv::Mat &mask = {});
+
 class DecodedAssetCache : public std::enable_shared_from_this<DecodedAssetCache> {
     struct Asset;
   public:

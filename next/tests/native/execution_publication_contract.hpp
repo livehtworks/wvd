@@ -1,6 +1,7 @@
 #pragma once
 #include "games/wvd/tasks/execution_publication.hpp"
 #include "storage/run_store.hpp"
+#include <opencv2/imgcodecs.hpp>
 
 namespace execution_publication_contract {
 using J = nlohmann::json;
@@ -41,6 +42,99 @@ inline J business() {
         "/fordraig/pending", "/cave_of_separation/pending", "/fishing/reward_pending", "/fishing/transfer_pending"})
         facts[J::json_pointer(pointer)] = false;
     return facts;
+}
+inline int snow(const fs::path &root, const fs::path &image) {
+    using namespace wvd;
+    using Slot = games::tasks::ExecutionPublication;
+    using C = games::tasks::PipelineCompiler;
+    need(!fs::exists(root), "FRESH_SNOW_ROOT_REQUIRED");
+    const auto data = root / "data";
+    fs::create_directories(data);
+    fs::create_directories(root / "source/image");
+    recognition::Bundle source{root / "source", "fixture", {}};
+    cv::Mat hud(1600,900,CV_8UC3,cv::Scalar(11,15,21));
+    for (std::string name : {"dungFlag","chest_auto"}) {
+        const auto relative = "image/" + name + ".png";
+        const auto path = source.root / relative;
+        fs::copy_file(fs::path("packs/wvd") / relative,path);
+        source.files.push_back({relative,platform::file_sha256(path)});
+        const auto marker = cv::imread(path.string());
+        marker.copyTo(hud(cv::Rect(name=="dungFlag" ? cv::Point(799,257) : cv::Point(811,340),marker.size())));
+    }
+    C compiler("execution.cache.snow");
+    compiler.route("Entry", {"Evidence"});
+    compiler.observe("Evidence", C::any({C::image("dungFlag"),C::image("chest_auto")}), {"Terminal"});
+    const Slot original(data);
+    auto publication = games::tasks::publish_native(compiler.finish(), source, original.destination(),
+        J::object(), J::object(), nullptr, {}, {}, {}, [&](const auto &rev){original.prepare(rev);});
+    const auto revision = publication.program.revision;
+    const J meta{{"engine_kind","wvd_native"},{"game_id","wvd"},{"device_id","device"},{"viewport","900x1600"},
+                 {"request_id","first"},{"program_revision",revision}};
+    storage::RunStore store(data/"runs","isolated",1,meta);
+    original.bind(store.directory(),"first",revision);
+    publication.ownership->accept();
+    auto facts = business();
+    facts["run_identity"]="isolated:1";
+    for (auto key : {"pending_combat","pending_chest","healing_delivery_unknown","healing_active",
+                     "chest_search_unknown","revival_pending","death_prompt_pending","lifecycle_recovery_active"})
+        facts[key]=false;
+    const std::string path = R"([{"native_node":"Task_Enter_Step1Found"}])";
+    J tap{{"source_path",path},{"action_epoch",3},{"basis_epoch",2},{"basis_frame",6},{"attempts",1},
+        {"captured_at_ns",10},{"submitted_at_ns",11},{"connection_generation",1},{"device_id","device"},
+        {"instance_id","2"},{"instance_created_identity","created"},{"delivery_unknown",false},{"delivery_state","Sent"}};
+    J exec{{"source_path",path},{"step_id","Task_Enter_Step1Found@await"},{"wait_state","input_result"},
+        {"check_group","navigation"},{"phase","business"},{"active_event",nullptr},{"observation_recovery",nullptr}};
+    const auto receipt = store.directory()/"result.json";
+    auto save = [&](J pending) {
+        exec["pending_inputs"]=pending;
+        write(receipt,{{"business",facts},{"completed_business_units",0},{"run_id",1},{"state","Failed"},
+            {"reason","RECOGNITION_RESOURCE_PRESSURE"},{"unresolved_inputs",pending},{"execution",exec},
+            {"quiescent",true},{"details_complete",true},{"result_saved",true},{"storage_error",""},{"secondary_errors",J::array()}});
+    };
+    devices::RawFrame raw;
+    raw.device_id="device"; raw.viewport_id="900x1600"; raw.size={900,1600};
+    raw.connection_generation=4; raw.instance_id="2"; raw.instance_created_identity="created";
+    raw.backend="fixture"; raw.display_rotation=0; raw.foreground_application="jp.co.drecom.wizardry.daphne";
+    int captures=0;
+    bool stale=false;
+    Slot slot(data,[&] {
+        ++captures;
+        raw.captured_at=raw.capture_finished_at=std::chrono::steady_clock::now();
+        if (stale) raw.captured_at-=std::chrono::seconds(1);
+        return raw;
+    });
+    auto block = [&] { rejects([&]{slot.prepare(revision);},"EXECUTION_PUBLICATION_UNSETTLED"); };
+    save(J::array({tap}));
+    rejects([&]{original.prepare(revision);},"EXECUTION_PUBLICATION_UNSETTLED");
+    rejects([&]{slot.prepare(std::string(64,'a'));},"EXECUTION_PUBLICATION_UNSETTLED");
+    auto unknown=tap; unknown["delivery_unknown"]=true; save(J::array({unknown})); block();
+    save(J::array({tap,tap})); block();
+    facts["inn_payment_pending"]=true; save(J::array({tap})); block(); facts["inn_payment_pending"]=false;
+    exec["step_id"]="Other@await"; save(J::array({tap})); block(); exec["step_id"]="Task_Enter_Step1Found@await";
+    save(J::array({tap}));
+    need(captures==0,"INVALID_PRIOR_RECEIPT_REACHED_DEVICE");
+    const auto hash=platform::file_sha256(receipt);
+    raw.instance_created_identity="replaced"; block(); raw.instance_created_identity="created";
+    raw.foreground_application="other"; block(); raw.foreground_application="jp.co.drecom.wizardry.daphne";
+    stale=true; block(); stale=false;
+    auto partial=hud.clone(); partial.rowRange(336,450).setTo(0);
+    cv::imencode(".png",partial,raw.encoded); block();
+    if (image.empty()) cv::imencode(".png",hud,raw.encoded);
+    else {
+        std::ifstream file(image,std::ios::binary);
+        raw.encoded.assign(std::istreambuf_iterator<char>(file),{});
+        need(!raw.encoded.empty(),"EMPTY_FRAME_FIXTURE");
+    }
+    slot.prepare(revision);
+    auto next=meta; next["request_id"]="second";
+    storage::RunStore resumed(data/"runs","isolated",2,next);
+    stale=true;
+    rejects([&]{slot.bind(resumed.directory(),"second",revision);},"EXECUTION_PUBLICATION_UNSETTLED");
+    stale=false;
+    slot.bind(resumed.directory(),"second",revision);
+    need(platform::file_sha256(receipt)==hash && captures==7,"OLD_RUN_MUTATED_OR_BIND_NOT_RECHECKED");
+    std::cout << "PASS fresh dungeon HUD on same device, unchanged receipt, prepare and bind guards\n";
+    return 0;
 }
 inline int run(const fs::path &root) {
     using namespace wvd;

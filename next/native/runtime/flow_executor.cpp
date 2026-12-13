@@ -524,9 +524,21 @@ TickResult FlowExecutor::tick() {
             terminal_ = {TickState::Cancelled, {}, "CANCELLED", current_source_path()};
             return terminal_;
         }
-        const auto limit = previous_wait.value_or(std::min(deadline_, now + 3s));
+        auto limit = previous_wait.value_or(std::min(deadline_, now + 3s));
+        const auto &frame = stack_.back();
+        // A first NoHit also arms the exception clock during ordinary page
+        // transitions. Waiting for fresh evidence must not extend that clock.
+        const auto *await = std::get_if<workflow::AwaitResult>(&step().data);
+        const bool sent = await && frame.pending && !frame.next_pending && !frame.resume &&
+            frame.pending->delivery == PendingInput::Delivery::Sent &&
+            std::none_of(stack_.begin(), stack_.end(), [](const Frame &f) { return f.event.has_value(); });
+        if (sent) {
+            limit = std::min(limit, frame.pending->result_started_at + await->budget + frame.pending->event_pause);
+            limit = std::min(limit, frame.entered_at + step().time_limit);
+            if (exception_since_) limit = std::min(limit, *exception_since_ + observation_policy_.exception_timeout);
+        }
         if (now >= limit || read_recovery_ || has_unknown_delivery() ||
-            stack_.back().operation_started || exception_since_)
+            frame.operation_started || (exception_since_ && !sent))
             return fail("RECOGNITION_RESOURCE_PRESSURE");
         commit_wait_until_ = limit;
         // Discard all pixel evidence. Keep the original deadlines, counters,

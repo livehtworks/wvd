@@ -220,14 +220,17 @@ int main(int argc, char **argv) {
             struct PressurePorts final : MenuRetryPorts {
                 std::string reason = "SYSTEM_COMMIT_PRESSURE";
                 int misses = 1;
-                bool stop{}, after{};
+                bool stop{}, after{}, transition{};
                 std::uint64_t refused{}, passed{};
                 bool cancelled() const override { return stop; }
                 bool reusable(const contracts::FrameIdentity &) const override { return true; }
                 contracts::Observation recognize(const contracts::FrameEnvelope &f,
                     const recognition::Request &q) override {
                     auto result = MenuRetryPorts::recognize(f, q);
-                    if ((q.recognizer_id == "result") == after && misses > 0) {
+                    if (transition && q.recognizer_id == "result") {
+                        transition = false;
+                        result.outcome = contracts::RecognitionOutcome::NoHit;
+                    } else if ((q.recognizer_id == "result") == after && misses > 0) {
                         --misses;
                         refused = f.identity.frame_id;
                         result.outcome = contracts::RecognitionOutcome::Error;
@@ -266,6 +269,33 @@ int main(int argc, char **argv) {
                 if (t.state!=runtime::TickState::Completed || ports.passed<=ports.refused ||
                     ports.epoch!=1 || run.has_unresolved_input())
                     throw std::runtime_error("PRESSURE_FRESH_FRAME_OR_SINGLE_SUBMIT_FAILED:"+t.code);
+            }
+            {
+                auto page = p;
+                workflow::Definition boot; boot.id = "boot"; boot.entry = "return";
+                boot.steps.emplace("return", step("return", workflow::Return{"completed"}));
+                page.definitions.emplace("boot",std::move(boot));
+                workflow::EventRule restart; restart.id = "restart"; restart.detect = scene;
+                restart.handler_definition = "boot"; restart.on_device_restart = true;
+                page.definitions.at("root").events.push_back(restart);
+                PressurePorts ports; ports.after = ports.transition = true;
+                runtime::FlowExecutor run(page,ports,8s);
+                runtime::TickResult t;
+                for (int i=0;i<12 && ports.transition;++i) t=run.tick();
+                const auto before = run.progress_snapshot();
+                if (!before.at("continuous_exception").at("active").get<bool>() ||
+                    before.at("pending_inputs").at(0).size()!=13)
+                    throw std::runtime_error("PRESSURE_TRANSITION_NOT_EXERCISED");
+                for (int i=0;i<12 && !ports.refused;++i) t=run.tick();
+                if (!ports.refused || t.state!=runtime::TickState::Waiting ||
+                    run.progress_snapshot().at("wait_state")!="system_commit" ||
+                    run.progress_snapshot().at("pending_inputs")!=before.at("pending_inputs"))
+                    throw std::runtime_error("PRESSURE_AFTER_NOHIT_DROPPED_SENT:"+t.code);
+                for (int i=0;i<12 && (t.state==runtime::TickState::Waiting ||
+                    t.state==runtime::TickState::Progress);++i) t=run.tick();
+                if (t.state!=runtime::TickState::Completed || ports.passed<=ports.refused ||
+                    ports.epoch!=1 || run.has_unresolved_input())
+                    throw std::runtime_error("PRESSURE_AFTER_NOHIT_REPLAY:"+t.code);
             }
             for (const char *reason : {"RESOURCE_PRESSURE_SAMPLE_UNAVAILABLE","RESOURCE_ALLOCATION_PRESSURE","OOM"}) {
                 PressurePorts ports; ports.reason=reason;

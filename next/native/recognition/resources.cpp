@@ -1,6 +1,7 @@
 #include "resources.hpp"
 #include "platform/execution_timing.hpp"
 #include "platform/windows/memory_diagnostics.hpp"
+#include <opencv2/imgproc.hpp>
 #include <algorithm>
 #include <chrono>
 #include <limits>
@@ -71,10 +72,20 @@ MatchBudget::Ticket MatchBudget::acquire(std::uint64_t bytes,
     platform::timing::Scope measure(platform::timing::Part::Queue);
     std::unique_lock lock(mutex_);
     // 超目标单项等待其他票据退出后独占。短间隔唤醒兜住跨 Service 取消。
-    while ((bytes > target_ ? active_ != 0 : used_ > target_ - bytes) && !cancelled)
-        available_.wait_for(lock, std::chrono::milliseconds(50));
-    if (cancelled) throw std::runtime_error("RECOGNITION_CANCELLED");
-    const auto headroom = pressure_();
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+    const auto alone = add(bytes, 32ULL * 1024 * 1024);
+    Headroom headroom{};
+    for (;;) {
+        while ((bytes > target_ ? active_ != 0 : used_ > target_ - bytes) && !cancelled)
+            available_.wait_for(lock, std::chrono::milliseconds(50));
+        if (cancelled) throw std::runtime_error("RECOGNITION_CANCELLED");
+        headroom = pressure_();
+        // Let competing tickets drain if this match alone would fit.
+        if (!active_ || !headroom.system_known || !headroom.process_known ||
+            headroom.system_bytes < alone || headroom.system_bytes >= add(alone, used_) ||
+            std::chrono::steady_clock::now() >= until) break;
+        available_.wait_until(lock, until);
+    }
     if (!headroom.system_known || !headroom.process_known)
         throw ResourcePressure("RESOURCE_PRESSURE_SAMPLE_UNAVAILABLE");
     // Keep emergency reporting room independently of the concurrency target.
@@ -108,21 +119,46 @@ ResourceStats MatchBudget::stats() const {
     return result;
 }
 
+namespace {
+int strip_rows(cv::Size search, cv::Size templ) {
+    const int rows = search.height - templ.height + 1;
+    return std::min(rows, 320);
+}
+}
+void match_strips(const cv::Mat &search, const cv::Mat &templ, cv::Mat &scores,
+                  const std::atomic<bool> &cancelled, const cv::Mat &mask) {
+    const int stride = strip_rows(search.size(), templ.size());
+    if (stride <= 0 || search.cols < templ.cols || templ.empty())
+        throw std::runtime_error("MATCH_WORKSPACE_DIMENSIONS_INVALID");
+    scores.create(search.rows - templ.rows + 1, search.cols - templ.cols + 1, CV_32F);
+    for (int first = 0; first < scores.rows; first += stride) {
+        if (cancelled.load()) throw std::runtime_error("RECOGNITION_CANCELLED");
+        const int end = std::min(first + stride, scores.rows);
+        const auto input = search.rowRange(first, end + templ.rows - 1);
+        auto output = scores.rowRange(first, end);
+        cv::matchTemplate(input, templ, output,
+            mask.empty() ? cv::TM_CCOEFF_NORMED : cv::TM_CCORR_NORMED, mask);
+    }
+}
 std::uint64_t estimate_match_workspace(cv::Size search, cv::Size templ, int channels,
                                        bool masked, bool excluded, bool scaled,
                                        bool preprocessed) {
     if (search.width <= 0 || search.height <= 0 || templ.width <= 0 || templ.height <= 0 ||
         channels < 1 || channels > 4 || templ.width > search.width || templ.height > search.height)
         throw std::runtime_error("MATCH_WORKSPACE_DIMENSIONS_INVALID");
-    const auto pixels = multiply(search.width, search.height);
+    const auto full = multiply(search.width, search.height);
+    const int height = strip_rows(search, templ) + templ.height - 1;
+    const auto pixels = multiply(search.width, height);
     const auto results = multiply(search.width - templ.width + 1,
                                   search.height - templ.height + 1);
+    // The score map, optional clones and grayscale conversion span the full ROI.
     auto bytes = multiply(results, sizeof(float));
+    if (channels == 1) bytes = add(bytes, add(full, multiply(templ.width, templ.height)));
     // OpenCV 4.12 普通路径的 sum/sqsum 为 (w+1)*(h+1)*通道数的双精度图；
     // masked 路径另含浮点遮罩及多张乘积/均值中间图。
     if (!masked) {
         const auto integral = multiply(multiply(multiply(search.width + 1ULL,
-            search.height + 1ULL), channels), sizeof(double));
+            height + 1ULL), channels), sizeof(double));
         bytes = add(bytes, multiply(integral, 2));
         // crossCorr 的分块 DFT 缓冲取决于实现，这里只留调度余量，不称为上界。
         bytes = add(bytes, multiply(multiply(pixels, channels), 24));
@@ -130,9 +166,9 @@ std::uint64_t estimate_match_workspace(cv::Size search, cv::Size templ, int chan
         bytes = add(bytes, multiply(multiply(pixels, channels), 64));
         bytes = add(bytes, multiply(multiply(templ.width, templ.height), 32));
     }
-    if (excluded) bytes = add(bytes, multiply(multiply(pixels, channels), 1));
-    if (scaled) bytes = add(bytes, multiply(multiply(templ.width, templ.height), channels));
-    if (preprocessed) bytes = add(bytes, multiply(pixels, 3));
+    if (excluded) bytes = add(bytes, multiply(full, 3));
+    if (scaled) bytes = add(bytes, multiply(multiply(templ.width, templ.height), 3));
+    if (preprocessed) bytes = add(bytes, multiply(full, 3));
     return bytes;
 }
 

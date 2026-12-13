@@ -217,8 +217,7 @@ contracts::Observation Service::evaluate_locked(const FramePixels &pixels, const
             ticket = cache_.match_budget->acquire(estimated, cancelled_);
             platform::timing::Scope measure(platform::timing::Part::Match);
             platform::timing::count(platform::timing::Counter::Matches);
-            cv::matchTemplate(pixels.mat()(rect(request.roi)), image, scores,
-                              cv::TM_CCOEFF_NORMED);
+            match_strips(pixels.mat()(rect(request.roi)), image, scores, cancelled_);
         } catch (const std::bad_alloc &) { diagnostic.failure(-1); throw; }
         catch (const cv::Exception &error) {
             if (error.code == cv::Error::StsNoMem) diagnostic.failure(error.code);

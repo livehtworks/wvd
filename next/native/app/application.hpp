@@ -61,7 +61,8 @@ class Application {
                                          bool continuation = false,
                                          std::optional<games::tasks::CompiledWorkflow> prepared = std::nullopt,
                                          const platform::PreparationObserver &observer = {},
-                                         std::uint64_t retained_request_run_bytes = 0);
+                                         std::uint64_t retained_request_run_bytes = 0,
+                                         std::shared_ptr<devices::DeviceConnection> backend = {});
     runtime::NativeRunDefinition assemble_workflow(const J &request, const J &stored, J document,
                                              const devices::LifecycleTarget &target,
                                              std::map<std::string, std::string> *pipeline_to_node = nullptr,

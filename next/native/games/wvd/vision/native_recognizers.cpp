@@ -172,8 +172,8 @@ J match(const cv::Mat &source, cv::Mat templ, J p, recognition::Cache &cache,
         : platform::MemoryDiagnostics::Slot{};
     try {
     static const std::atomic<bool> never_cancelled{false};
-    auto ticket = cache.match_budget->acquire(estimated,
-        cache.cancelled ? *cache.cancelled : never_cancelled);
+    const auto &cancelled = cache.cancelled ? *cache.cancelled : never_cancelled;
+    auto ticket = cache.match_budget->acquire(estimated, cancelled);
     if (scale != 1.0) cv::resize(templ, templ, {}, scale, scale, cv::INTER_LINEAR);
     if (p.contains("crop")) templ = templ(rect(p["crop"], templ.size()));
     auto search = source(main);
@@ -208,18 +208,18 @@ J match(const cv::Mat &source, cv::Mat templ, J p, recognition::Cache &cache,
         }, cache.cancelled, &ticket);
         platform::timing::Scope measure(platform::timing::Part::Match);
         platform::timing::count(platform::timing::Counter::Matches);
-        cv::matchTemplate(search, templ, scores, cv::TM_CCORR_NORMED, mask_lease.mat());
+        recognition::match_strips(search, templ, scores, cancelled, mask_lease.mat());
     } else if (grayscale) {
         cv::Mat gray_search, gray_template;
         cv::cvtColor(search, gray_search, cv::COLOR_BGR2GRAY);
         cv::cvtColor(templ, gray_template, cv::COLOR_BGR2GRAY);
         platform::timing::Scope measure(platform::timing::Part::Match);
         platform::timing::count(platform::timing::Counter::Matches);
-        cv::matchTemplate(gray_search, gray_template, scores, cv::TM_CCOEFF_NORMED);
+        recognition::match_strips(gray_search, gray_template, scores, cancelled);
     } else {
         platform::timing::Scope measure(platform::timing::Part::Match);
         platform::timing::count(platform::timing::Counter::Matches);
-        cv::matchTemplate(search, templ, scores, cv::TM_CCOEFF_NORMED);
+        recognition::match_strips(search, templ, scores, cancelled);
     }
     const auto match_finished = std::chrono::steady_clock::now();
     for (int y = 0; y < scores.rows; ++y)

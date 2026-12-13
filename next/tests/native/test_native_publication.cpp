@@ -50,6 +50,9 @@ std::pair<DWORD, std::uint64_t> file_identity(const fs::path &path) {
 
 int main(int argc, char **argv) {
     try {
+        if ((argc == 3 || argc == 4) && std::string(argv[1]) == "--snow-entry")
+            return execution_publication_contract::snow(fs::absolute(wvd::platform::path_from_utf8(argv[2])),
+                argc == 4 ? wvd::platform::path_from_utf8(argv[3]) : fs::path{});
         if (argc == 3 && std::string(argv[1]) == "--execution-slot")
             return execution_publication_contract::run(fs::absolute(wvd::platform::path_from_utf8(argv[2])));
         if (argc == 3 && std::string(argv[1]) == "--execution-slot-reopen")

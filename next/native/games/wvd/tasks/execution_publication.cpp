@@ -3,6 +3,7 @@
 #include "platform/windows/bundle_lease.hpp"
 #include "platform/windows/runtime_files.hpp"
 #include "platform/windows/path_utf8.hpp"
+#include "recognition/service.hpp"
 #include <windows.h>
 #include <json.hpp>
 #include <set>
@@ -110,7 +111,68 @@ bool stopped_title_wait(const J &result) {
         if (result.at("business").value(key, true)) return false;
     return true;
 }
-void require_settled(const std::filesystem::path &data, const J &use) {
+// Only a sent snow entry can be resolved by observing the dungeon. No
+// retry of the tap, mutation of the prior receipt, or credit for that run.
+bool entered_snow(const std::filesystem::path &data, const J &run, const J &result,
+                  const std::string &revision, const ExecutionPublication::EntryCapture &capture,
+                  const std::shared_ptr<recognition::MatchBudget> &budget) {
+    const auto &definition = run.at("definition");
+    if (!capture || definition.at("program_revision") != revision ||
+        result.at("state") != "Failed" || result.value("reason", "") != "RECOGNITION_RESOURCE_PRESSURE" ||
+        result.at("completed_business_units") != 0 || !result.at("secondary_errors").empty() ||
+        definition.at("game_id") != "wvd" || definition.at("viewport") != "900x1600") return false;
+    const auto &facts = result.at("business");
+    if (facts.at("run_identity") != run.at("instance").get<std::string>() + ":" +
+        std::to_string(run.at("run_id").get<std::uint64_t>())) return false;
+    for (const auto *key : {"pending_combat", "pending_chest", "healing_delivery_unknown", "healing_active",
+                            "chest_search_unknown", "revival_pending", "death_prompt_pending", "lifecycle_recovery_active"})
+        if (facts.value(key, true)) return false;
+    const auto &exec = result.at("execution");
+    const auto &pending = result.at("unresolved_inputs");
+    if (!pending.is_array() || pending.size() != 1 || exec.at("pending_inputs") != pending ||
+        exec.at("phase") != "business" || exec.at("check_group") != "navigation" ||
+        !exec.at("active_event").is_null() || !exec.at("observation_recovery").is_null() ||
+        exec.at("wait_state") != "input_result" || exec.at("step_id") != "Task_Enter_Step1Found@await" ||
+        exec.at("source_path") != R"([{"native_node":"Task_Enter_Step1Found"}])") return false;
+    const auto &tap = pending.front();
+    if (tap.at("source_path") != exec.at("source_path") || tap.at("delivery_state") != "Sent" ||
+        tap.at("delivery_unknown") != false || tap.at("attempts") != 1 ||
+        tap.at("device_id") != definition.at("device_id")) return false;
+    for (const auto *key : {"basis_frame", "basis_epoch", "action_epoch", "connection_generation",
+                            "captured_at_ns", "submitted_at_ns"})
+        if (!tap.at(key).is_number_unsigned()) return false;
+    if (tap.at("basis_frame") == 0 || tap.at("connection_generation") == 0 ||
+        tap.at("action_epoch") <= tap.at("basis_epoch") || tap.at("captured_at_ns") == 0 ||
+        tap.at("submitted_at_ns") < tap.at("captured_at_ns")) return false;
+
+    auto lease = platform::BundleLease::open_publication(data / "execution-publication/current/bundle");
+    if (lease->revision() != revision) return false;
+    recognition::Bundle bundle{lease->root(), revision, {}, {}, lease};
+    for (const auto &[name, hash] : lease->manifest()) bundle.files.push_back({name, hash});
+    recognition::Service service(std::move(bundle), {}, budget);
+    const auto start = std::chrono::steady_clock::now();
+    auto raw = capture();
+    if (raw.captured_at < start || raw.capture_finished_at < raw.captured_at ||
+        raw.capture_finished_at > std::chrono::steady_clock::now() || !raw.connection_generation ||
+        raw.foreground_application != "jp.co.drecom.wizardry.daphne" || raw.device_id.empty() ||
+        raw.instance_id.empty() || raw.instance_created_identity.empty() || tap.at("device_id") != raw.device_id ||
+        tap.at("instance_id") != raw.instance_id || tap.at("instance_created_identity") != raw.instance_created_identity ||
+        raw.viewport_id != "900x1600" || raw.size != contracts::Size{900, 1600}) return false;
+    contracts::FrameEnvelope frame;
+    frame.identity = {raw.device_id, "wvd", revision, raw.viewport_id, 1, 1, 0, raw.size, raw.size, raw.captured_at,
+        "BGR8", raw.connection_generation, raw.backend, raw.foreground_application, raw.capture_finished_at,
+        raw.display_rotation, raw.instance_id, raw.instance_created_identity};
+    frame.raw_bgr = std::move(raw.raw_bgr);
+    frame.encoded_image = std::move(raw.encoded);
+    auto hit = [&](const char *name, contracts::Box roi) {
+        recognition::Request request{name, "1", roi, recognition::TemplateParameters{name, 0.8}};
+        return service.evaluate(frame, frame.identity, request).outcome == contracts::RecognitionOutcome::Hit;
+    };
+    return hit("dungFlag.png", {760, 220, 140, 115}) && hit("chest_auto.png", {760, 280, 140, 140});
+}
+void require_settled(const std::filesystem::path &data, const J &use, const std::string &revision,
+                     const ExecutionPublication::EntryCapture &capture,
+                     const std::shared_ptr<recognition::MatchBudget> &budget) {
     if (use.is_null()) return; // never handed to Coordinator
     const auto run = run_path(data, use);
     const auto definition = read(run / "run.json", 16ULL * 1024 * 1024);
@@ -125,8 +187,9 @@ void require_settled(const std::filesystem::path &data, const J &use) {
     need((state == "Completed" || state == "Failed" || state == "UserStopped") &&
         result.at("quiescent") == true && result.at("result_saved") == true &&
         result.at("details_complete") == true && result.at("storage_error") == "" &&
-        (result.value("unresolved_inputs", J::array()).empty() || stopped_title_wait(result)) &&
-        !handoff_has_unconfirmed_effect(result.at("business")), "EXECUTION_PUBLICATION_UNSETTLED");
+        !handoff_has_unconfirmed_effect(result.at("business")) &&
+        (result.value("unresolved_inputs", J::array()).empty() || stopped_title_wait(result) ||
+            entered_snow(data, definition, result, revision, capture, budget)), "EXECUTION_PUBLICATION_UNSETTLED");
 }
 std::string check_slot(const std::filesystem::path &slot) {
     Owner::require_no_pending(slot);
@@ -143,8 +206,10 @@ std::string check_slot(const std::filesystem::path &slot) {
     return revision;
 }
 }
-ExecutionPublication::ExecutionPublication(std::filesystem::path data_root)
-    : data_(std::filesystem::absolute(data_root).lexically_normal()), root_(data_ / "execution-publication") {}
+ExecutionPublication::ExecutionPublication(std::filesystem::path data_root, EntryCapture capture,
+    std::shared_ptr<recognition::MatchBudget> budget)
+    : data_(std::filesystem::absolute(data_root).lexically_normal()), root_(data_ / "execution-publication"),
+      capture_(std::move(capture)), budget_(std::move(budget)) {}
 std::filesystem::path ExecutionPublication::destination() const { return root_ / "current" / "bundle"; }
 void ExecutionPublication::prepare(const std::string &revision) const {
     need(revision.size() == 64 && revision.find_first_not_of("0123456789abcdef") == std::string::npos,
@@ -160,7 +225,7 @@ void ExecutionPublication::prepare(const std::string &revision) const {
     const auto slot = root_ / "current";
     if (state.at("phase") == "ready") {
         verify_slot_identity(slot, state);
-        require_settled(data_, state.at("use"));
+        require_settled(data_, state.at("use"), revision, capture_, budget_);
         if (check_slot(slot) == revision) return;
         // Commit intent BEFORE deleting. A crash/partial delete resumes only
         // this proven derived slot, never a historical published/ directory.
@@ -188,7 +253,7 @@ std::function<void()> ExecutionPublication::bind(const std::filesystem::path &ru
     auto previous = state_at(root_);
     need(previous.at("phase") == "ready", "EXECUTION_PUBLICATION_STATE_INVALID");
     verify_slot_identity(root_ / "current", previous);
-    require_settled(data_, previous.at("use"));
+    require_settled(data_, previous.at("use"), revision, capture_, budget_);
     const auto relative = std::filesystem::absolute(run).lexically_normal().lexically_relative(data_);
     const auto portable = relative.generic_u8string();
     J use{{"run", std::string(portable.begin(), portable.end())}, {"request_id", request}, {"revision", revision}};

@@ -1237,6 +1237,33 @@ int run_author_cases(int argc, char **argv) {
             ++frame.identity.frame_id;
             closure::check(evaluate(leaf).outcome==contracts::RecognitionOutcome::Hit,
                 "FRESH_FRAME_AFTER_COMMIT_PRESSURE_FAILED");
+            available.system_bytes = 159ULL<<20;
+            ++frame.identity.frame_id;
+            auto full = leaf; full["roi"] = {0,0,900,1600};
+            closure::check(evaluate(full).outcome==contracts::RecognitionOutcome::Hit &&
+                admission->stats().active_matches==0, "FULL_FRAME_AT_INCIDENT_HEADROOM_FAILED");
+            const auto peak = recognition::estimate_match_workspace({900,1600},{48,49},3,false,false,false);
+            closure::check(peak < (60ULL<<20), "MATCH_STRIP_WORKSPACE_REGRESSION");
+            for (int channels : {1,3}) for (bool masked : {false,true}) {
+                cv::Mat source(1600,900,CV_MAKETYPE(CV_8U,channels)), mask;
+                random.fill(source,cv::RNG::UNIFORM,0,255);
+                auto probe = source(cv::Rect(112,319,48,49)).clone();
+                for (auto pt : {cv::Point(0,320),cv::Point(852,1551)})
+                    probe.copyTo(source(cv::Rect(pt,probe.size())));
+                if (masked) {
+                    mask = cv::Mat(probe.size(),CV_8U,cv::Scalar(255));
+                    mask.row(0).setTo(0);
+                }
+                cv::Mat reference, scores;
+                cv::matchTemplate(source,probe,reference,masked?cv::TM_CCORR_NORMED:cv::TM_CCOEFF_NORMED,mask);
+                std::atomic<bool> stop{false};
+                recognition::match_strips(source,probe,scores,stop,mask);
+                closure::check(scores.size()==reference.size() && cv::checkRange(scores) &&
+                    cv::norm(scores,reference,cv::NORM_INF)<1e-4 &&
+                    scores.at<float>(319,112)>.9999 && scores.at<float>(320,0)>.9999 &&
+                    scores.at<float>(1551,852)>.9999, "MATCH_STRIP_SEAM_OR_MASK_CHANGED");
+            }
+            std::cout << "strip workspace bytes=" << peak << " at 159 MiB headroom" << std::endl;
             service.cancel();
             closure::check(evaluate(leaf).outcome==contracts::RecognitionOutcome::Error, "CANCELLED_CACHE_RETURNED_HIT");
             std::cout << "PASS production leaf plan: 16 duplicate parallel leaves -> one match, cross-stage sharing, ROI/frame/epoch invalidation, Error and cancellation\n";
