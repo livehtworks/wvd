@@ -4,6 +4,7 @@
 #include "games/wvd/vision/native_recognizers.hpp"
 #include "games/wvd/vision/chest_probes.hpp"
 #include "recognition/service.hpp"
+#include "platform/execution_timing.hpp"
 #include "games/wvd/tasks/run_builder.hpp"
 #include "games/wvd/navigation/dungeon_entry.hpp"
 #include "games/wvd/tasks/locale_assets.hpp"
@@ -263,12 +264,30 @@ inline int recorded(const fs::path &root) {
             throw std::runtime_error(std::string(stage)+":"+result.error_code);
         return result;
     };
+    const auto verify_selection = [&](const workflow::Input &action, const char *name) {
+        platform::timing::Totals totals;
+        platform::timing::Bind bind(&totals);
+        const auto start=std::chrono::steady_clock::now();
+        expect(action.scene,true,name);
+        auto target=expect(action.target,true,"MENU_TARGET");
+        const auto elapsed=std::chrono::steady_clock::now()-start;
+        std::cout << name << " scene and target " <<
+            std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() << "ms\n";
+        need(totals.sample().counts[static_cast<unsigned>(platform::timing::Counter::OcrCalls)]==0,
+            "CONFIRMED_MENU_REPEATED_OCR");
+        return target;
+    };
     load_frame("city.png");
     expect(menu,false,"MENU_STILL_OPEN");
+    load_frame("outskirts.png");
+    const auto &area=std::get<workflow::Input>(steps.at("Step0Found").data);
+    auto region=verify_selection(area,"OUTSKIRTS");
+    need(region.center && region.center->x==655 && region.center->y==881,"OUTSKIRTS_CLICK_POSITION");
+    expect(menu,true,"OUTSKIRTS_MENU_CHANGED");
+    expect(std::get<workflow::AwaitResult>(steps.at("Step0Found@await").data).condition,false,"MENU_NOT_FLOOR_LIST");
     load_frame("list.png");
+    auto target=verify_selection(floor_input,"R7_LIST");
     expect(menu,true,"MENU_CHANGED");
-    expect(floor_input.scene,true,"R7_LIST");
-    auto target=expect(floor_input.target,true,"R7_TARGET");
     need(target.center && target.center->x==655 && target.center->y==702,"R7_CLICK_POSITION");
     expect(post,false,"LIST_NOT_ARRIVAL");
     load_frame("smith.jpg");

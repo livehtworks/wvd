@@ -973,15 +973,21 @@ int main(int argc, char **argv) {
             check(normal_page == games::vision::SupplyPage::Dungeon && visited.size() == 4,
                 "NORMAL_DUNGEON_NOT_DIRECTLY_CLASSIFIED");
             for (const auto *anchor : {"trait", "recover"}) {
-                unsigned probes{};
+                std::vector<std::string> checked;
                 const auto panel_page = games::vision::classify_supply_page([&](const J &probe) {
-                    ++probes;
-                    const auto name = probe.value("image", "");
-                    check(name == "trait" || name == "recover", "PANEL_CHECKED_UNRELATED_PHASE");
-                    return name == anchor;
+                    checked.push_back(probe.value("image", probe.at("mode").get<std::string>()));
+                    return checked.back() == anchor;
                 });
-                check(panel_page == games::vision::SupplyPage::Panel && probes <= 2,
-                    "NORMAL_PANEL_NOT_DIRECTLY_CLASSIFIED");
+                const auto expected = std::string(anchor) == "trait"
+                    ? std::vector<std::string>{"trait","mapFlag"}
+                    : std::vector<std::string>{"trait","recover","mapFlag"};
+                check(checked == expected, "PANEL_CHECKED_UNRELATED_PHASE");
+                check(panel_page == games::vision::SupplyPage::Panel, "NORMAL_PANEL_NOT_DIRECTLY_CLASSIFIED");
+                const auto map = games::vision::classify_supply_page([&](const J &probe) {
+                    const auto name = probe.value("image", "");
+                    return name == anchor || name == "mapFlag";
+                });
+                check(map == games::vision::SupplyPage::Unknown, "MAP_WITH_PANEL_ANCHOR_NOT_EXCLUDED");
             }
             const auto reward_page = games::vision::classify_supply_page([](const J &probe) {
                 return probe.value("mode", "") == "chest_phase" && probe.value("phase", "") == "reward";

@@ -225,7 +225,7 @@ void collect_images(const J &value, std::set<std::string> &images, std::set<std:
                 add_image("cursor_" + std::to_string(i) + ".png", images, expanded_modes);
         if (expand && mode == "revival_prompt") {
             collect_images(J{{"mode", "combat_active"}}, images, expanded_modes);
-            collect_images(vision::revival_normal_page_probes(), images, expanded_modes);
+            collect_images(vision::revival_normal_page_probes(locale), images, expanded_modes);
             collect_images(J{{"mode", "party_death"}}, images, expanded_modes);
             collect_images(J{{"mode", "party_defeat"}}, images, expanded_modes);
         }

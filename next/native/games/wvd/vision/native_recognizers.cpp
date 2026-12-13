@@ -721,7 +721,7 @@ J evaluate_revival_prompt(const recognition::Bundle &bundle, recognition::Pixels
         bound, scope, cache, depth + 1, memo);
     if (active.at("outcome") == "Hit")
         return decision(false, {}, {{"reason", "active_combat_excludes_revival"}, {"ocr_skipped", true}}, false);
-    for (const auto &probe : revival_normal_page_probes()) {
+    for (const auto &probe : revival_normal_page_probes(bound.value("resource_locale", ""))) {
         const auto normal = evaluate_impl(bundle, pixels, probe, bound, scope, cache, depth + 1, memo);
         check(normal.at("outcome") != "Error", "WVD_REVIVAL_NORMAL_PAGE_ERROR");
         if (normal.at("outcome") != "Hit") continue;

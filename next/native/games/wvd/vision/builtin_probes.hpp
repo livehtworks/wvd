@@ -32,7 +32,7 @@ inline nlohmann::json implicit_ocr_probes(const std::string &mode) {
     if (mode=="combat_resource_error") return J::array({combat_resource_error_text()});
     return J::array();
 }
-inline nlohmann::json revival_normal_page_probes() {
+inline nlohmann::json revival_normal_page_probes(const std::string &locale) {
     using J = nlohmann::json;
     // These are actual page anchors, not HP bars or the rescue screen's X.
     // Keep runtime and publication dependencies on the same recipes.
@@ -41,6 +41,17 @@ inline nlohmann::json revival_normal_page_probes() {
         J{{"mode","template"},{"image","recover"}}});
     const auto stages = chest_page_condition();
     for (const auto &probe : stages.at("conditions")) probes.push_back(probe);
+    // Only a confirmed selection menu excludes a revival prompt. A single
+    // destination visible under a modal must not suppress OCR.
+    if (locale == "zh-Hant") {
+        auto menu = [](const char *first, const char *second) {
+            return J{{"mode","all"},{"conditions",J::array({
+                resource(first,"zh-Hant"), resource(second,"zh-Hant")})}};
+        };
+        probes.push_back(menu("outskirts.snow","outskirts.return.village"));
+        probes.push_back(menu("outskirts.snow.r2","outskirts.snow.r3"));
+        probes.push_back(menu("outskirts.snow.r6","outskirts.snow.r7"));
+    }
     return probes;
 }
 }
