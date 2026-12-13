@@ -1,5 +1,5 @@
 {
-  "boost": {"version":"1.90.0","url":"https://archives.boost.io/release/1.90.0/source/boost_1_90_0.tar.gz","sha256":"5e93d582aff26868d581a52ae78c7d8edf3f3064742c6e77901a1f18a437eea9"},
+  "boost": {"version":"1.90.0","url":"https://archives.boost.io/release/1.90.0/source/boost_1_90_0.tar.gz","sha256":"5e93d582aff26868d581a52ae78c7d8edf3f3064742c6e77901a1f18a437eea9","consumed_sha256": "2f6cb76b26ccbd73284f3440ac3beb489c2d7702a550e5233525b7ccab5f152d"},
   "json": {"version":"3.11.3","url":"https://raw.githubusercontent.com/nlohmann/json/v3.11.3/single_include/nlohmann/json.hpp","sha256":"9bea4c8066ef4a1c206b2be5a36302f8926f7fdc6087af5d20b417d0cf103ea6"},
   "toolchain": {"cxx_standard":20,"cmake_minimum":"3.24","node":"24.14.1","npm":"11.11.0","windows_generator":"Visual Studio 17 2022"}
 }

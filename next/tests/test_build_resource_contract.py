@@ -15,7 +15,7 @@ import getpass
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from dependency_tree import verify_consumed_tree
+from dependency_tree import manifest_digest, verify_consumed_tree
 from resource_generation import generate_transaction, validate_pack
 import package_functional
 import build
@@ -175,6 +175,17 @@ class BuildResourceContract(unittest.TestCase):
             original = verify_consumed_tree(archive, expected, target, extract, "include/header.h")
             self.assertEqual(original, verify_consumed_tree(archive, expected, target, extract,
                                                            "include/header.h", readonly=True))
+            def unexpected_extract(*_):
+                self.fail("Installed tree must not be extracted again")
+            locked = manifest_digest(original)
+            def verify_installed():
+                return verify_consumed_tree(archive, expected, target, unexpected_extract,
+                    "include/header.h", readonly=True, locked_digest=locked)
+            self.assertEqual(original, verify_installed())
+            with self.assertRaisesRegex(RuntimeError, "CONSUMED_BYTES_CHANGED"):
+                verify_consumed_tree(archive, expected, root / "wrong", extract,
+                    "include/header.h", locked_digest="0" * 64)
+            self.assertFalse((root / "wrong").exists())
             for name, changed in (("lib/runtime.dll", b"stale-dll"), ("include/header.h", b"wrong-header"),
                                   ("lib/runtime.dll", None)):
                 file = target / name
@@ -186,6 +197,8 @@ class BuildResourceContract(unittest.TestCase):
                     file.write_bytes(changed)
                 with self.assertRaisesRegex(RuntimeError, "CONSUMED_BYTES_CHANGED"):
                     verify_consumed_tree(archive, expected, target, extract, "include/header.h")
+                with self.assertRaisesRegex(RuntimeError, "CONSUMED_BYTES_CHANGED"):
+                    verify_installed()
                 self.assertEqual(file.read_bytes() if file.exists() else None, changed)
                 file.write_bytes(before)
             incomplete = root / "incomplete"

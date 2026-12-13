@@ -250,14 +250,18 @@ NativePublication publish_native(const CompiledWorkflow &workflow,
     preparation["publication_identity"] = identity_timer.sample();
     if (prepare_destination) {
         if (check_cancel) check_cancel();
+        platform::PreparationTimer slot_timer;
         prepare_destination(revision);
+        preparation["execution_slot"] = slot_timer.sample();
         if (std::filesystem::exists(platform::extended_path(destination))) {
             auto lease = platform::BundleLease::open_publication(destination, check_cancel);
             if (lease->revision() != revision) throw std::runtime_error("EXECUTION_PUBLICATION_REVISION_MISMATCH");
             // Verify the same identity/bytes, not a filename or mutable source.
             if (J::parse(lease->bytes("program/identity.json")) != identity)
                 throw std::runtime_error("PUBLICATION_IDENTITY_MISMATCH");
+            platform::PreparationTimer budget_timer;
             if (admit_storage) admit_storage({{"resource_new", false}, {"metadata_bytes", 0}, {"overhead_bytes", 0}});
+            preparation["storage_budget"] = budget_timer.sample();
             recognition::Bundle bundle{destination, revision, {}};
             for (const auto &[name, hash] : lease->manifest()) bundle.files.push_back({name, hash});
             bundle.lease = std::move(lease);
@@ -320,9 +324,11 @@ NativePublication publish_native(const CompiledWorkflow &workflow,
         {"resource_digest", resource_digest}, {"program_revision", revision}}.dump();
     const std::uint64_t missing_object_bytes = shared_exists ? 0 : physical_copy_bytes;
     const auto overhead = metadata_overhead(published_manifest.size());
+    platform::PreparationTimer budget_timer;
     if (admit_storage) admit_storage({{"resource_digest", resource_digest}, {"resource_bytes", logical_bytes},
         {"resource_new", !shared_exists}, {"metadata_bytes", program_text.size() + identity_text.size() + provenance_text.size() + layout_text.size()},
         {"resource_manifest_bytes", resource_text.size()}, {"overhead_bytes", overhead}});
+    preparation["storage_budget"] = budget_timer.sample();
     preparation["space_admission"] = admit_space(destination.parent_path(), missing_object_bytes,
         {program_text.size(),identity_text.size(),provenance_text.size(),layout_text.size(),shared_exists ? 0 : resource_text.size()},
         published_manifest.size(),logical_bytes,NativePublication::available_override_);

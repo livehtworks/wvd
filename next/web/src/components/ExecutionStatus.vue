@@ -15,7 +15,7 @@ watch([()=>props.run?.run_id,()=>recovery.value?.active],()=>{
 const timer=setInterval(()=>{if(recovery.value?.active) elapsed.value=Math.floor((Date.now()-recoveryStarted)/1000);},1000);
 onUnmounted(()=>clearInterval(timer));
 const phases:Record<string,string>={business:'任务',navigation:'导航',combat:'战斗',chest:'宝箱',supply:'补给',special:'特殊页面',exception:'异常处理'};
-const waits:Record<string,string>={normal:'正常等待',unknown:'未知页面诊断',input_result:'等待输入结果',explicit:'阶段等待',none:'推进步骤'};
+const waits:Record<string,string>={normal:'正常等待',system_commit:'等待系统内存恢复',unknown:'未知页面诊断',input_result:'等待输入结果',explicit:'阶段等待',none:'推进步骤'};
 const diagnosticReason=computed(()=>{
  const diagnostic=execution.value?.last_diagnostic;
  if(!diagnostic||typeof diagnostic!=='object'||!('reason' in diagnostic)) return undefined;

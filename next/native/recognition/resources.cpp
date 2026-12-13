@@ -80,9 +80,10 @@ MatchBudget::Ticket MatchBudget::acquire(std::uint64_t bytes,
     // Keep emergency reporting room independently of the concurrency target.
     // Virtual address headroom and system commit are different constraints.
     const auto required = add(bytes, used_);
-    if (headroom.system_bytes < add(required, 32ULL * 1024 * 1024) ||
-        headroom.process_bytes < add(required, 16ULL * 1024 * 1024))
+    if (headroom.process_bytes < add(required, 16ULL * 1024 * 1024))
         throw ResourcePressure("RESOURCE_ALLOCATION_PRESSURE");
+    if (headroom.system_bytes < add(required, 32ULL * 1024 * 1024))
+        throw ResourcePressure("SYSTEM_COMMIT_PRESSURE");
     used_ = add(used_, bytes);
     ++active_;
     peak_used_ = std::max(peak_used_, used_);

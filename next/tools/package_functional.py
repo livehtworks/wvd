@@ -227,14 +227,15 @@ def finish_build():
 
 
 def verified_build():
-    from verify_build_dependencies import verify
     receipt = json.loads(BUILD_RECEIPT.read_text(encoding="utf-8"))
     if receipt.get("state") != "BUILT" or not same_product_inputs(receipt.get("source", {})):
         raise RuntimeError("BUILD_SOURCE_CHANGED_OR_NOT_COMPLETED")
     if receipt.get("artifacts") != build_artifacts():
         raise RuntimeError("BUILD_ARTIFACT_CHANGED")
-    if receipt.get("consumed_dependencies") != verify():
-        raise RuntimeError("BUILD_CONSUMED_DEPENDENCIES_CHANGED")
+    # Archives and headers are compiler inputs. The sealed binaries, web,
+    # resource pack and licenses are the inputs consumed by staging.
+    if not receipt.get("consumed_dependencies"):
+        raise RuntimeError("BUILD_DEPENDENCY_RECEIPT_MISSING")
     return receipt
 
 
@@ -330,13 +331,14 @@ def stage(target):
         "game_scope": "NOT_RUN_THIS_BUILD",
     }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     # 同一预检入口由部署管理器在任何旧服务退出之前调用。
-    validation = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+    validation = subprocess.run(["pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
         str(target / "tools/manage_service.ps1"), "-Action", "Validate", "-CandidateRoot", str(target)],
         capture_output=True, timeout=60)
     if validation.returncode:
         detail = (validation.stdout + validation.stderr).decode("utf-8", errors="replace")
         raise RuntimeError(f"CANDIDATE_PREFLIGHT_FAILED: exit={validation.returncode}\n{detail}")
-    verified_build()  # 复制窗口内的源码/EXE/前端变化同样拒绝，不能记录成完整候选。
+    if verified_build() != build:
+        raise RuntimeError("BUILD_CHANGED_DURING_PACKAGE")
 
 
 def validate_candidate(target, *, previous=False):
@@ -422,11 +424,19 @@ def _stage_required_bytes():
         (len(files) + inventory["entry_count"] + 8) * _allocation_unit(OUTPUT.parent) + TRANSACTION_MARGIN_BYTES
 
 
-def package():
+def package(candidate=None):
     from resource_generation import directory_transaction
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    return directory_transaction(OUTPUT, stage, validate_candidate,
-        root=OUTPUT.parent / ("." + OUTPUT.name + ".transactions"), kind="candidate",
+    target = OUTPUT
+    if candidate is not None:
+        import re
+        if not re.fullmatch(r"wvd-next-[a-z0-9-]{1,48}", candidate):
+            raise RuntimeError("CANDIDATE_NAME_INVALID")
+        target = OUTPUT.parent / candidate
+        if target.exists():
+            raise RuntimeError("CANDIDATE_ALREADY_EXISTS")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return directory_transaction(target, stage, validate_candidate,
+        root=target.parent / ("." + target.name + ".transactions"), kind="candidate",
         required_bytes=_stage_required_bytes, allow_initial=True)
 
 

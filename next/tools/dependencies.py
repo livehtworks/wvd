@@ -51,20 +51,6 @@ def prepare(readonly=False):
             partial.replace(archive)
         if name == "boost":
             target = cache / "boost_1_90_0"
-            def inspect_boost(archive):
-                expected = {}
-                with tarfile.open(archive, "r:gz") as tar:
-                    for member in tar:
-                        if not member.isfile() or not (member.name.startswith("boost_1_90_0/boost/")
-                            or member.name == "boost_1_90_0/LICENSE_1_0.txt"):
-                            continue
-                        relative = Path(member.name).relative_to("boost_1_90_0")
-                        if relative.is_absolute() or ".." in relative.parts:
-                            raise RuntimeError("Archive path outside dependency cache")
-                        with tar.extractfile(member) as source:
-                            expected[relative.as_posix()] = {"bytes": member.size,
-                                "sha256": hashlib.file_digest(source, "sha256").hexdigest()}
-                return expected
             def extract_boost(archive, staging):
                 with tarfile.open(archive, "r:gz") as tar:
                     for member in tar:
@@ -85,7 +71,7 @@ def prepare(readonly=False):
                             while chunk := source.read(1024 * 1024):
                                 out.write(chunk)
             consumed[name] = verify_consumed_tree(archive, item["sha256"], target, extract_boost,
-                "boost/version.hpp", readonly=readonly, inspect=inspect_boost)
+                "boost/version.hpp", readonly=readonly, locked_digest=item["consumed_sha256"])
             paths[name] = target.as_posix()
         else:
             paths[name] = archive.as_posix()

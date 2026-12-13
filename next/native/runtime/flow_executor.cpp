@@ -9,6 +9,7 @@ namespace wvd::runtime {
 namespace {
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
+struct LowSystemCommit {};
 void require(bool condition, const char *code) {
     if (!condition) throw std::runtime_error(code);
 }
@@ -105,7 +106,7 @@ bool FlowExecutor::progress_changed() {
     constexpr const char *keys[]{"reason", "outcome", "selected_event", "final_scene_recheck", "interruption_reason"};
     for (std::size_t i = 0; i < std::size(keys); ++i)
         changed = changed || reported_diagnostic_[i] != text(keys[i]);
-    const unsigned flags = (exception_since_ ? 1U : 0U) | (read_recovery_ ? 2U : 0U) |
+    const unsigned flags = (commit_wait_until_ ? 128U : 0U) | (exception_since_ ? 1U : 0U) | (read_recovery_ ? 2U : 0U) |
         (read_recovery_ && read_recovery_->suspended ? 4U : 0U) |
         (read_recovery_ && read_recovery_->awaiting_input_validation ? 8U : 0U) |
         (read_recovery_ && read_recovery_->device_checked ? 16U : 0U) |
@@ -182,7 +183,7 @@ nlohmann::json FlowExecutor::progress_snapshot() const {
                 program_.definitions.at(stack_.back().definition).checks
                 ? nlohmann::json(program_.definitions.at(stack_.back().definition).checks->phase) : nlohmann::json(step().check_group)},
             {"current_block", stack_.empty() ? nlohmann::json(nullptr) : nlohmann::json(stack_.back().definition)},
-            {"wait_state", stack_.empty() ? "none" : stack_.back().pending ? "input_result" :
+            {"wait_state", stack_.empty() ? "none" : commit_wait_until_ ? "system_commit" : stack_.back().pending ? "input_result" :
                 stack_.back().known_wait ? "normal" : stack_.back().diagnostic_checked ? "unknown" :
                 std::holds_alternative<workflow::Wait>(step().data) ? "explicit" : "none"},
             {"return_targets", stack_.empty() ? nlohmann::json(nullptr) :
@@ -288,10 +289,19 @@ TickResult FlowExecutor::blocked(std::string code) {
     terminal_ = {TickState::ExternalBlocked, {}, std::move(code), current_source_path()};
     return terminal_;
 }
+contracts::Observation FlowExecutor::recognize_frame(const contracts::FrameEnvelope &image,
+    const recognition::Request &request) {
+    auto result = ports_.recognize(image, request);
+    if (result.outcome == contracts::RecognitionOutcome::Error &&
+        result.error_code == "RECOGNITION_RESOURCE_PRESSURE" &&
+        result.evidence.is_object() && result.evidence.value("pressure_reason", "") == "SYSTEM_COMMIT_PRESSURE")
+        throw LowSystemCommit{};
+    return result;
+}
 contracts::Observation FlowExecutor::recognize_result(const contracts::FrameEnvelope &image,
     const recognition::Request &request) {
     const auto *custom = std::get_if<recognition::CustomParameters>(&request.parameters);
-    if (!custom || custom->binding != "ConfirmedInputResult") return ports_.recognize(image, request);
+    if (!custom || custom->binding != "ConfirmedInputResult") return recognize_frame(image, request);
     const auto &parameters = custom->parameters;
     require(parameters.value("mode", "") == "confirmed_input_result" &&
         parameters.contains("classification"), "CONFIRMED_RESULT_QUERY_INVALID");
@@ -339,8 +349,8 @@ TickResult FlowExecutor::route_error(Frame &frame, const workflow::Step &current
         const auto &input = std::get<workflow::Input>(source.data);
         if (input.retry && input.effect_binding.empty()) {
             const auto image = observation_frame();
-            const auto ready = ports_.recognize(image, input.retry->ready);
-            const auto scene = ports_.recognize(image, input.scene);
+            const auto ready = recognize_frame(image, input.retry->ready);
+            const auto scene = recognize_frame(image, input.scene);
             if (ready.outcome == contracts::RecognitionOutcome::Error || scene.outcome == contracts::RecognitionOutcome::Error)
                 return fail("RETRY_EXHAUSTION_RECOGNITION_ERROR");
             if (ready.outcome == contracts::RecognitionOutcome::Hit && scene.outcome == contracts::RecognitionOutcome::Hit) {
@@ -433,6 +443,9 @@ std::optional<TickResult> FlowExecutor::reclassify_timeout(Frame &frame,
     return std::nullopt;
 }
 TickResult FlowExecutor::tick() {
+    // Only consecutive admission refusals share the same absolute deadline.
+    const auto previous_wait = commit_wait_until_;
+    commit_wait_until_.reset();
     if (terminal_.state != TickState::Progress) return terminal_;
     if (ports_.cancelled()) {
         if (read_recovery_) {
@@ -443,6 +456,8 @@ TickResult FlowExecutor::tick() {
         return terminal_;
     }
     if (Clock::now() >= deadline_) return fail("FLOW_TOTAL_DEADLINE");
+    if (previous_wait && Clock::now() >= *previous_wait)
+        return fail("RECOGNITION_RESOURCE_PRESSURE");
     try {
         require(!stack_.empty() && stack_.size() <= 8, "FLOW_STACK_INVALID");
         account_event_time();
@@ -501,6 +516,24 @@ TickResult FlowExecutor::tick() {
             invalidate_observation();
         if (frame.resume) return resume_event(frame, current);
         return frame.next_pending ? select_next(frame, current) : execute_step(frame, current);
+    } catch (const LowSystemCommit &) {
+        // Only a refused read can reach here. Never rewind a command, an
+        // operation with effects, a recovery or an unknown delivery.
+        const auto now = Clock::now();
+        if (ports_.cancelled()) {
+            terminal_ = {TickState::Cancelled, {}, "CANCELLED", current_source_path()};
+            return terminal_;
+        }
+        const auto limit = previous_wait.value_or(std::min(deadline_, now + 3s));
+        if (now >= limit || read_recovery_ || has_unknown_delivery() ||
+            stack_.back().operation_started || exception_since_)
+            return fail("RECOGNITION_RESOURCE_PRESSURE");
+        commit_wait_until_ = limit;
+        // Discard all pixel evidence. Keep the original deadlines, counters,
+        // pending input and business state. The next tick captures a new frame.
+        const auto wake = std::min(limit, now + 250ms);
+        invalidate_observation();
+        return {TickState::Waiting, wake, {}, current_source_path()};
     } catch (const contracts::ObservationUnavailable &) {
         // 只接 observation_frame() 已经登记的只读失败。没有通用 catch/continue。
         if (!read_recovery_) return fail("UNCLASSIFIED_OBSERVATION_FAULT");
@@ -725,7 +758,7 @@ TickResult FlowExecutor::select_next(Frame &frame, const workflow::Step &current
     if (polling) {
         const auto &policy = std::get<workflow::Poll>(polling->data);
         if (policy.ongoing && can_enter(*polling)) {
-            const auto ongoing = ports_.recognize(pixels, *policy.ongoing);
+            const auto ongoing = recognize_frame(pixels, *policy.ongoing);
             if (ongoing.outcome == contracts::RecognitionOutcome::Error)
                 return fail(ongoing.error_code.empty() ? "POLL_ONGOING_RECOGNITION_ERROR" : ongoing.error_code);
             known_wait = ongoing.outcome == contracts::RecognitionOutcome::Hit;
@@ -734,7 +767,7 @@ TickResult FlowExecutor::select_next(Frame &frame, const workflow::Step &current
                 exception_since_.reset(); // 已声明正常进行中的战斗/移动不属于异常。
                 record_known_scene(frame, ongoing);
                 if (policy.progress) {
-                    const auto changed = ports_.recognize(pixels, *policy.progress);
+                    const auto changed = recognize_frame(pixels, *policy.progress);
                     if (changed.outcome == contracts::RecognitionOutcome::Error)
                         return fail("POLL_PROGRESS_RECOGNITION_ERROR");
                     if (changed.outcome == contracts::RecognitionOutcome::Hit) {
@@ -755,7 +788,7 @@ TickResult FlowExecutor::select_next(Frame &frame, const workflow::Step &current
             const auto &candidate = definition.steps.at(id);
             if (!candidate.unexpected_only || !can_enter(candidate) || !frame.diagnostic_checked) continue;
             require(candidate.guard.has_value(), "UNEXPECTED_GUARD_MISSING");
-            auto observed = ports_.recognize(pixels, *candidate.guard);
+            auto observed = recognize_frame(pixels, *candidate.guard);
             if (observed.outcome == contracts::RecognitionOutcome::Error)
                 return fail(observed.error_code.empty() ? "RECOGNITION_ERROR" : observed.error_code);
             if (observed.outcome == contracts::RecognitionOutcome::NoHit) continue;
@@ -824,7 +857,7 @@ std::optional<TickResult> FlowExecutor::retry_pending_input(Frame &frame,
     require(result_identity_matches(image.identity, pending.before) &&
         image.identity.frame_id > pending.before.frame_id &&
         image.identity.action_epoch >= pending.action_epoch, "RETRY_EVIDENCE_STALE");
-    const auto ready = ports_.recognize(image, input.retry->ready);
+    const auto ready = recognize_frame(image, input.retry->ready);
     if (ready.outcome == contracts::RecognitionOutcome::NoHit) {
         last_diagnostic_ = {{"source_path", source.source_path}, {"reason", "menu_retry_not_ready"},
             {"outcome", "waiting_for_page_or_indicator"}, {"attempts", pending.attempts},
@@ -833,8 +866,8 @@ std::optional<TickResult> FlowExecutor::retry_pending_input(Frame &frame,
     }
     require_hit(ready, "RETRY_READY_RECOGNITION_ERROR");
     // 授权条件之外，原场景和按钮还必须在同一新帧重新命中。不能复用旧点位。
-    const auto scene = ports_.recognize(image, input.scene);
-    const auto target = ports_.recognize(image, input.target);
+    const auto scene = recognize_frame(image, input.scene);
+    const auto target = recognize_frame(image, input.target);
     if (scene.outcome == contracts::RecognitionOutcome::Error ||
         target.outcome == contracts::RecognitionOutcome::Error) return fail("RETRY_RECOGNITION_ERROR");
     if (scene.outcome == contracts::RecognitionOutcome::NoHit ||
@@ -844,7 +877,7 @@ std::optional<TickResult> FlowExecutor::retry_pending_input(Frame &frame,
     require(contracts::input_evidence_matches_frame(scene, target, image.identity),
         "RETRY_INPUT_EVIDENCE_INVALID");
     // ready/scene 的识别可能已发现转场；再检查一次结果，不把已完成操作重发。
-    const auto result = ports_.recognize(image, await.condition);
+    const auto result = recognize_frame(image, await.condition);
     if (result.outcome == contracts::RecognitionOutcome::Hit) return waiting(1ms);
     require(result.outcome == contracts::RecognitionOutcome::NoHit, "RETRY_RESULT_RECOGNITION_ERROR");
     if (ports_.cancelled()) return waiting(1ms);
@@ -903,7 +936,7 @@ std::optional<TickResult> FlowExecutor::settle_await_result(Frame &frame,
     const workflow::Step &current, const contracts::FrameEnvelope &image) {
     require(frame.pending.has_value(), "AWAIT_WITHOUT_SUBMISSION");
     const auto &await = std::get<workflow::AwaitResult>(current.data);
-    const auto observed = ports_.recognize(image, await.condition);
+    const auto observed = recognize_frame(image, await.condition);
     if (ports_.cancelled()) {
         terminal_ = {TickState::Cancelled, {}, "CANCELLED", current_source_path()};
         return terminal_;
@@ -1245,14 +1278,14 @@ TickResult FlowExecutor::execute_step(Frame &frame, const workflow::Step &curren
         if (auto event = check_events(frame, current, image, workflow::EventClass::Overlay)) return *event;
         const bool selected_input = frame.selected_input_scene && frame.selected_observation &&
             frame.selected_input_scene->basis == image.identity && frame.selected_observation->basis == image.identity;
-        const auto scene = selected_input ? *frame.selected_input_scene : ports_.recognize(image, input->scene);
+        const auto scene = selected_input ? *frame.selected_input_scene : recognize_frame(image, input->scene);
         if (scene.outcome == contracts::RecognitionOutcome::NoHit) {
             frame.selected_frame.reset(); frame.selected_observation.reset();
             if (auto event = check_unexpected(frame, current, image, "input_scene_not_confirmed")) return *event;
             return reconsider_uncommitted_selection(frame);
         }
         require_hit(scene, "SCENE_NOT_FOUND");
-        const auto target = selected_input ? *frame.selected_observation : ports_.recognize(image, input->target);
+        const auto target = selected_input ? *frame.selected_observation : recognize_frame(image, input->target);
         if (target.outcome == contracts::RecognitionOutcome::NoHit) {
             frame.selected_frame.reset(); frame.selected_observation.reset();
             if (auto event = check_unexpected(frame, current, image, "input_target_not_confirmed")) return *event;

@@ -106,6 +106,7 @@ contracts::Observation Service::evaluate(const contracts::FrameEnvelope &frame,
                 if (error.code == cv::Error::StsNoMem) diagnostic.failure(error.code);
                 throw;
             }
+            catch (const ResourcePressure &) { diagnostic.failure(-2); throw; }
             frame_pixels_key_ = key;
         }
         require(within(request.roi, frame_pixels_->size()), "ROI_INVALID");
@@ -119,8 +120,9 @@ contracts::Observation Service::evaluate(const contracts::FrameEnvelope &frame,
             ocr_frame_results_.clear();
         }
         return evaluate_locked(*frame_pixels_, request, business, frame.identity);
-    } catch (const ResourcePressure &) {
+    } catch (const ResourcePressure &error) {
         result.error_code = "RECOGNITION_RESOURCE_PRESSURE";
+        result.evidence["pressure_reason"] = error.what();
         result.outcome = contracts::RecognitionOutcome::Error;
         return result;
     } catch (const std::bad_alloc &) {

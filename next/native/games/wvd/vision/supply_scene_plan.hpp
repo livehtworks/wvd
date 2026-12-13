@@ -19,7 +19,7 @@ inline const std::array<nlohmann::json, 11> &supply_scene_probes() {
 template<class Probe> SupplyPage classify_supply_page(Probe &&probe) {
     const auto &plan=supply_scene_probes();
     const bool panel = probe(plan[5]) || probe(plan[6]);
-    if (panel) return SupplyPage::Panel;
+    if (panel && !probe(plan[8])) return SupplyPage::Panel;
     if (probe(plan[7]) && !probe(plan[8])) return SupplyPage::Dungeon;
     for(std::size_t i=0;i<5;++i) if(probe(plan[i])) return SupplyPage::Interrupted;
     // A Harken interaction can replace the panel while the dungeon is still moving.

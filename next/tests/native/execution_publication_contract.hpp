@@ -137,6 +137,28 @@ inline int run(const fs::path &root) {
         auto unknown = terminal; unknown["unresolved_inputs"] = J::array({{{"delivery", "Unknown"}}});
         write(store.directory() / "result.json", unknown);
         rejects([&] { slot.prepare(revision); }, "EXECUTION_PUBLICATION_UNSETTLED");
+        auto title = terminal;
+        title["state"] = "UserStopped";
+        title["reason"] = "STOP_REQUESTED";
+        title["execution"]["active_event"] = {{"event_id","wvd-bound-device-restarted"},
+            {"handler_entry","ReconnectBoot_Title@await"}};
+        for (const auto *key : {"pending_combat","pending_chest","healing_delivery_unknown",
+                                "chest_search_unknown","revival_pending","death_prompt_pending"})
+            title["business"][key] = false;
+        title["unresolved_inputs"] = J::array({J{{"delivery_state","Sent"},{"delivery_unknown",false},
+            {"source_path",R"([{"native_node":"ReconnectBoot_Title"}])"}}});
+        write(store.directory() / "result.json", title);
+        slot.prepare(revision);
+        for (int fault = 0; fault < 5; ++fault) {
+            auto bad = title;
+            if (fault == 0) bad["unresolved_inputs"][0]["delivery_unknown"] = true;
+            if (fault == 1) bad["unresolved_inputs"][0]["source_path"] = "payment";
+            if (fault == 2) bad["business"]["inn_payment_pending"] = true;
+            if (fault == 3) bad["business"]["pending_chest"] = true;
+            if (fault == 4) bad["state"] = "Completed";
+            write(store.directory() / "result.json", bad);
+            rejects([&] { slot.prepare(revision); }, "EXECUTION_PUBLICATION_UNSETTLED");
+        }
         auto pending = terminal; pending["business"]["inn_payment_pending"] = true;
         write(store.directory() / "result.json", pending);
         rejects([&] { slot.prepare(revision); }, "EXECUTION_PUBLICATION_UNSETTLED");

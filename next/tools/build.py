@@ -8,6 +8,8 @@ import subprocess
 import sys
 import base64
 import argparse
+import time
+from dependency_tree import manifest_digest, tree_identity
 from datetime import datetime, timezone
 import package_functional
 from tool_environment import tool_environment
@@ -33,6 +35,7 @@ def cmake_path():
 
 
 def run(name, command, cwd=ROOT, timeout_seconds=1200):
+    started = time.monotonic()
     folder = ROOT / ".local/logs"
     folder.mkdir(parents=True, exist_ok=True)
     log = folder / (name + "-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f") + ".log")
@@ -65,10 +68,27 @@ def run(name, command, cwd=ROOT, timeout_seconds=1200):
                 output.seek(max(0, log.stat().st_size - 4000))
                 print(output.read().decode("utf-8", errors="replace"))
         raise RuntimeError(f"{name} 失败 (exit={result.returncode})，完整日志: {log}")
-    print("  OK: " + str(log), flush=True)
+    print(f"  OK {time.monotonic()-started:.1f}s: {log}", flush=True)
 
 
-def build():
+def install_web(npm):
+    web = ROOT / "web"
+    modules = web / "node_modules"
+    stamp = ROOT / ".local/web-install.sha256"
+    inputs = {name: package_functional.sha256(web / name) for name in ("package.json", "package-lock.json")}
+    inputs["toolchain"] = package_functional.sha256(ROOT / "dependencies.lock.json")
+
+    def installed_digest():
+        return manifest_digest({"inputs": inputs, "modules": tree_identity(modules)})
+
+    if modules.is_dir() and stamp.is_file() and stamp.read_text(encoding="ascii").strip() == installed_digest():
+        print("npm: installed files match lock and toolchain", flush=True)
+        return
+    run("npm-ci", [npm, "ci", "--prefer-offline", "--ignore-scripts", "--no-fund", "--no-audit"], web)
+    stamp.write_text(installed_digest(), encoding="ascii")
+
+
+def build(candidate=None):
     npm = shutil.which("npm.cmd")
     if npm is None:
         raise RuntimeError("找不到 npm")
@@ -81,16 +101,30 @@ def build():
         if version != lock["toolchain"][name]:
             raise RuntimeError(f"{name} 需要 {lock['toolchain'][name]}，实际 {version}")
     cmake = cmake_path()
-    run("dependencies", [sys.executable, str(ROOT / "tools/dependencies.py")])
-    run("native-dependencies", [sys.executable, str(ROOT / "tools/prepare_native.py")])
+    # Warm builds verify actual installed bytes at the build boundary. Only
+    # missing installations need the network-capable preparation commands.
+    from tool_environment import PATHS
+    headers = ROOT / PATHS["WVD_NEXT_CACHE"]
+    native = ROOT / ".local/native-deps"
+    if not all((headers / name).exists() for name in ("boost_1_90_0", "boost-1.90.0.tar.gz", "json-3.11.3.hpp")) or not (
+            ROOT / ".local/dependencies.json").is_file():
+        run("dependencies", [sys.executable, str(ROOT / "tools/dependencies.py")])
+    binaries = json.loads((ROOT / "native-dependencies.lock.json").read_text(encoding="utf-8"))["binaries"]
+    if (not all((native / name).is_dir() for name in ("opencv-unpacked", "ort-unpacked")) or
+        any(not (native / "archives" / item["filename"]).is_file() for item in binaries) or
+        any(not (ROOT / file["source"]).is_file() for model in package_functional.OCR_MODELS.values()
+            for file in model["files"].values())):
+        run("native-dependencies", [sys.executable, str(ROOT / "tools/prepare_native.py")])
     package_functional.sync_authoring_resources()
-    run("npm-ci", [npm, "ci", "--ignore-scripts", "--no-fund", "--no-audit"], ROOT / "web")
+    install_web(npm)
     run("native-configure", [cmake, "--preset", "windows-x64"])
     package_functional.begin_build()
     run("web-build", [npm, "run", "build"], ROOT / "web")
     run("native-build", [cmake, "--build", "--preset", "windows-release", "--target", "automationd"])
     package_functional.finish_build()
-    run("native-package", [sys.executable, str(ROOT / "tools/package_functional.py")])
+    started = time.monotonic()
+    print("candidate:", package_functional.package(candidate), flush=True)
+    print(f"package {time.monotonic()-started:.1f}s", flush=True)
     print("Maa-free Windows candidate ready; legacy wvd.exe/config/mod untouched.")
 
 
@@ -105,8 +139,9 @@ if __name__ == "__main__":
     try:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--heap-analyzer", action="store_true", help="Build only the offline heap analysis tool")
+        parser.add_argument("--candidate", help="New candidate directory name under next/dist")
         args = parser.parse_args()
-        build_heap_analyzer() if args.heap_analyzer else build()
+        build_heap_analyzer() if args.heap_analyzer else build(args.candidate)
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         print(str(error), file=sys.stderr)
         sys.exit(1)

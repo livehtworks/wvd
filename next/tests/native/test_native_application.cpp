@@ -956,6 +956,15 @@ int main(int argc, char **argv) {
             require_closure(A::budget(root, 13, hit) == 36, "BUDGET_REUSE_OR_PERSISTENT_CACHE_MISCOUNTED");
             auto first = hit; first["resource_new"] = true;
             require_closure(A::budget(root, 13, first) == 156, "BUDGET_NEW_RESOURCE_OMITTED");
+            const J old{{"schema",1},{"files",J::array({J{{"path","old"},{"bytes",3},{"sha256",std::string(64,'1')}}})}};
+            const auto history = root / "published/.asset-sets" / wvd::games::tasks::digest_handoff_json(old);
+            std::filesystem::create_directories(history / "payload");
+            { std::ofstream output(history / "manifest.json"); output << old.dump(); }
+            { std::ofstream output(history / "payload/old"); output << "123"; }
+            require_closure(A::budget(root, 13, hit) == 39 + old.dump().size(), "BUDGET_HISTORICAL_BYTES_NOT_CHARGED");
+            { std::ofstream output(history / "payload/old"); output << "12"; }
+            submission_contract::rejects([&] { A::budget(root, 13, hit); }, "PUBLICATION_RESOURCE_SIZE_MISMATCH");
+            { std::ofstream output(history / "payload/old"); output << "123"; }
             using wvd::games::tasks::task_cycle_settled;
             auto plain = CompletedCycle(false).summary();
             const auto bounty = CompletedCycle().summary();

@@ -83,9 +83,13 @@ tasks::CompiledWorkflow take_turn(const J &profile, const std::set<std::string> 
     const auto disabled = roi_image("spellskill/CombatAutoDisable", {740, 940, 160, 280});
     const auto enabled = roi_image("spellskill/CombatAutoEnable", {740, 940, 160, 280});
     const auto clear = vision::combat_phase("clear");
-    const auto speed_off_zh = roi_image("combat_speed_off_zh_hant", {0, 930, 120, 210});
-    const auto speed_on_zh = roi_image("combat_speed_on_zh_hant", {0, 930, 120, 210});
-    const auto speed = C::any({C::image("combatSpd"), C::image("combatSpd_DHI"), speed_off_zh});
+    // 倍速按钮位于战斗操作栏左端。选择、点击、重试和后置确认共用边界。
+    const J speed_area = {0, 930, 120, 210};
+    const auto speed_off_zh = roi_image("combat_speed_off_zh_hant", speed_area);
+    const auto speed_on_zh = roi_image("combat_speed_on_zh_hant", speed_area);
+    const auto speed_normal = roi_image("combatSpd", speed_area);
+    const auto speed_alt = roi_image("combatSpd_DHI", speed_area);
+    const auto speed = C::any({speed_normal, speed_alt, speed_off_zh});
     const auto actor = J{{"mode", "prepared_actor"}, {"portraits", portraits}};
     const J support{{"mode", "support_selection"}};
     const J no_support{{"mode", "support_selection"}, {"expect", "absent"}};
@@ -113,11 +117,11 @@ tasks::CompiledWorkflow take_turn(const J &profile, const std::set<std::string> 
                 entry_choices);
     graph.hit_limit("SpeedZh", 1);
     graph.retry_menu_input("SpeedZh", C::all({clear, speed_off_zh}), 3000);
-    for (const auto &[node, image] : {std::pair{"Speed", "combatSpd"}, std::pair{"SpeedAlt", "combatSpd_DHI"}}) {
-        graph.click(node, clear, C::image(image), C::any({C::all({battle, C::absent(speed)}), ended}),
+    for (const auto &[node, image] : {std::pair{"Speed", speed_normal}, std::pair{"SpeedAlt", speed_alt}}) {
+        graph.click(node, clear, image, C::any({C::all({battle, C::absent(speed)}), ended}),
                     entry_choices);
         graph.hit_limit(node, 1);
-        graph.retry_menu_input(node, C::all({clear, C::image(image)}), 3000);
+        graph.retry_menu_input(node, C::all({clear, image}), 3000);
     }
     graph.observe("Ended", ended, {"Terminal"});
     if (direct_attack || !catalog.empty())

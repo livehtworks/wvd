@@ -37,6 +37,8 @@ void DbNet::setNumThread(int numOfThread) {
     // Sets the number of threads used to parallelize the execution of the graph (across nodes)
     // If sequential execution is enabled this value is ignored
     // A value of 0 means ORT will pick a default
+    // WVD runs varying image sizes. Return transient CPU tensors after each run.
+    sessionOptions.DisableCpuMemArena();
     sessionOptions.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
     sessionOptions.SetInterOpNumThreads(1);
     sessionOptions.SetIntraOpNumThreads(numThread);

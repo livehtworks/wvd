@@ -183,6 +183,8 @@ class FlowExecutor final {
         std::set<const workflow::Step *> selection_points;
     };
     std::optional<ObservationCycle> observation_cycle_;
+    std::optional<Clock::time_point> commit_wait_until_;
+    contracts::Observation recognize_frame(const contracts::FrameEnvelope &, const recognition::Request &);
     nlohmann::json last_diagnostic_ = nullptr;
     nlohmann::json last_selection_ = nullptr;
     struct ProgressRow {

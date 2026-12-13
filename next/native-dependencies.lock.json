@@ -12,6 +12,7 @@
       "url": "https://github.com/opencv/opencv/releases/download/4.12.0/opencv-4.12.0-windows.exe",
       "size": 186838616,
       "sha256": "b753b14d880b9bc8d89d6acd3b665c040baec0211078435432fcae117db707af",
+      "consumed_sha256": "f158c7c5ff69526dd61776d8d3412e115bb7772a4cdcf39f7d94d43c253e0eb6",
       "release_api": "https://api.github.com/repos/opencv/opencv/releases/tags/4.12.0",
       "purpose": "Official standalone OpenCV Windows headers/import libraries/runtime; replace MaaDeps build, not the WVD recognition algorithms.",
       "installation": "Extract only into project-owned dependency directory; never run a system-wide installer. Do not copy fonts or unrelated modules into deliverable."
@@ -23,6 +24,7 @@
       "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.22.1/onnxruntime-win-x64-1.22.1.zip",
       "size": 73731806,
       "sha256": "855276cd4be3cda14fe636c69eb038d75bf5bcd552bda1193a5d79c51f436dfe",
+      "consumed_sha256": "0b35b7c6e47f822a0e53c638b68101da90ccbe8fb2fa7436b9b38a94c85d3a44",
       "release_api": "https://api.github.com/repos/microsoft/onnxruntime/releases/tags/v1.22.1",
       "purpose": "Native C++ CPU inference only; reuse audited PP-OCR model/dictionary contracts. No CUDA or DirectML package."
     },

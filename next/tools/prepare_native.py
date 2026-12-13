@@ -80,6 +80,7 @@ def prepare(readonly=False):
                                stdout=subprocess.DEVNULL, env=tool_environment(ROOT))
             consumed[item["id"]] = verify_consumed_tree(archive, item["sha256"], CACHE / "opencv-unpacked",
                                  extract_opencv, "opencv/build/include/opencv2/opencv.hpp", readonly=readonly,
+                                 locked_digest=item["consumed_sha256"],
                                  consumed=lambda name: name.startswith("opencv/build/include/") or name in {
                                      "opencv/build/x64/vc16/lib/opencv_world4120.lib",
                                      "opencv/build/x64/vc16/bin/opencv_world4120.dll"})
@@ -92,7 +93,8 @@ def prepare(readonly=False):
                             raise RuntimeError("ORT 归档路径越界")
                     source.extractall(target)
             consumed[item["id"]] = verify_consumed_tree(archive, item["sha256"], CACHE / "ort-unpacked",
-                                 extract_ort, "onnxruntime-win-x64-1.22.1/lib/onnxruntime.dll", readonly=readonly)
+                                 extract_ort, "onnxruntime-win-x64-1.22.1/lib/onnxruntime.dll", readonly=readonly,
+                                 locked_digest=item["consumed_sha256"])
         else:
             consumed[item["id"]] = {"archive_sha256": item["sha256"]}
     prepare_ocr_models(readonly)

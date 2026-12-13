@@ -21,6 +21,7 @@
 #include <cmath>
 #include <chrono>
 #include <exception>
+#include <string_view>
 #include <new>
 #include <condition_variable>
 #include <mutex>
@@ -574,16 +575,23 @@ ProbeBatch evaluate_batch(const recognition::Bundle &bundle, recognition::Pixels
             }
     }, partitions);
     parallel_time.finish();
-    if (resource_failure)
+    if (resource_failure) {
+        // A concurrent transient refusal must never hide an allocator failure.
+        std::exception_ptr low_commit;
         for (const auto &error : batch.errors)
             if (error) {
                 try { std::rethrow_exception(error); }
                 catch (const std::bad_alloc &) { throw; }
-                catch (const recognition::ResourcePressure &) { throw; }
+                catch (const recognition::ResourcePressure &p) {
+                    if (std::string_view(p.what()) != "SYSTEM_COMMIT_PRESSURE") throw;
+                    low_commit = error;
+                }
                 catch (const cv::Exception &cv_error) {
                     if (cv_error.code == cv::Error::StsNoMem) throw;
                 } catch (...) {}
             }
+        if (low_commit) std::rethrow_exception(low_commit);
+    }
     check(!scope.cancelled(), "RECOGNITION_CANCELLED");
     // 工作线程已经同步结束。同帧、同scope、同参数的模板叶节点可供本次调用后继
     // 复用；否则后继反证会重做刚才的matchTemplate。只合并叶节点，不合并复合模式，

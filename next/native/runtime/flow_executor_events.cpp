@@ -180,7 +180,7 @@ std::optional<TickResult> FlowExecutor::check_events(Frame &frame, const workflo
     bool exiting = false;
     if (!stop_only && category == workflow::EventClass::Overlay && !frame.event_exits.empty()) {
         for (auto it = frame.event_exits.begin(); it != frame.event_exits.end();) {
-            const auto observed = ports_.recognize(image, it->detect);
+            const auto observed = recognize_frame(image, it->detect);
             account_event_time(); // 退出判断本身的耗时也属于仍挂起的父流程。
             if (observed.outcome == contracts::RecognitionOutcome::Error)
                 return fail(observed.error_code.empty() ? "EVENT_EXIT_RECOGNITION_ERROR" : observed.error_code);
@@ -203,7 +203,7 @@ std::optional<TickResult> FlowExecutor::check_events(Frame &frame, const workflo
         if (std::any_of(stack_.begin(), stack_.end(), [&](const Frame &active) {
             return active.event && active.event->rule.id == rule.id;
         })) continue;
-        const auto observation = ports_.recognize(image, rule.detect);
+        const auto observation = recognize_frame(image, rule.detect);
         platform::timing::count(platform::timing::Counter::OverlayChecks);
         if (observation.outcome == contracts::RecognitionOutcome::Error)
             return fail(observation.error_code.empty() ? "EVENT_RECOGNITION_ERROR" : observation.error_code);
@@ -261,7 +261,7 @@ TickResult FlowExecutor::resume_event(Frame &frame, const workflow::Step &curren
     if (!resume.rule.resume_guard) return fail("EVENT_RESUME_GUARD_MISSING");
     const auto image = observation_frame();
     if (auto event = check_events(frame, current, image, workflow::EventClass::Overlay)) return *event;
-    const auto guard = ports_.recognize(image, *resume.rule.resume_guard);
+    const auto guard = recognize_frame(image, *resume.rule.resume_guard);
     if (guard.outcome == contracts::RecognitionOutcome::Error)
         return fail(guard.error_code.empty() ? "EVENT_RESUME_RECOGNITION_ERROR" : guard.error_code);
     if (guard.outcome == contracts::RecognitionOutcome::NoHit) {
@@ -290,7 +290,7 @@ TickResult FlowExecutor::resume_event(Frame &frame, const workflow::Step &curren
         if (!item.pending) continue;
         const auto &pending = *item.pending;
         if (!pending.expected_result) return blocked("EVENT_REPLAN_INPUT_UNKNOWN");
-        const auto result = ports_.recognize(image, *pending.expected_result);
+        const auto result = recognize_frame(image, *pending.expected_result);
         if (result.outcome == contracts::RecognitionOutcome::Error)
             return fail(result.error_code.empty() ? "EVENT_PARENT_RESULT_ERROR" : result.error_code);
         if (result.outcome == contracts::RecognitionOutcome::NoHit) {

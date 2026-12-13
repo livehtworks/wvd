@@ -104,6 +104,7 @@ test('全局循环：切换任务和刷新保留设置，深雪支持指定次�
   await page.getByRole('button', { name: '刷新运行状态' }).click();
   await expect(page.getByLabel('当前运行会话')).toContainText('已完成 1 / 7 轮');
   await expect(start).toBeDisabled(); await expect(count).toBeDisabled();
+  await expect(page.getByText(/正在执行正式装配/)).toHaveCount(0);
   expect(f.violations).toEqual([]);
 });
 

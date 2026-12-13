@@ -1,23 +1,36 @@
-"""Verify consumed dependency bytes against a fresh pinned-archive extraction."""
+"""Verify dependency bytes against the archive and its locked content digest."""
 
 import hashlib
 import json
 from pathlib import Path
+import os
+import stat
 import shutil
 import tempfile
+
+
+def manifest_digest(manifest):
+    return hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def tree_identity(root):
     root = Path(root)
     files = {}
-    for path in sorted(root.rglob("*")):
-        if path.is_symlink():
-            raise RuntimeError("DEPENDENCY_LINK_FORBIDDEN: " + str(path))
-        if not path.is_file() or path.name in {".verified", ".content-manifest.json"}:
-            continue
-        with path.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        files[path.relative_to(root).as_posix()] = {"bytes": path.stat().st_size, "sha256": digest}
+    pending = [root]
+    if root.is_symlink() or root.is_junction():
+        raise RuntimeError("DEPENDENCY_LINK_FORBIDDEN: " + str(root))
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+                    raise RuntimeError("DEPENDENCY_LINK_FORBIDDEN: " + entry.path)
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append(entry.path)
+                elif stat.S_ISREG(info.st_mode) and entry.name not in {".verified", ".content-manifest.json"}:
+                    with open(entry.path, "rb") as stream:
+                        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                    files[Path(entry.path).relative_to(root).as_posix()] = {"bytes": info.st_size, "sha256": digest}
     if not files:
         raise RuntimeError("DEPENDENCY_TREE_EMPTY")
     return files
@@ -34,8 +47,8 @@ def require_identity(target, actual, expected):
         "missing":missing[:8],"extra":extra[:8],"changed":changed[:8]},ensure_ascii=False))
 
 
-def verify_consumed_tree(archive, archive_hash, target, extract, marker, *, readonly=False, inspect=None, consumed=None):
-    """A marker/manifest is not trusted input; derive the expected bytes anew.
+def verify_consumed_tree(archive, archive_hash, target, extract, marker, *, readonly=False, consumed=None, locked_digest=None):
+    """Hash actual bytes, never trust a marker or an unpacked manifest.
 
     Existing trees are read-only until fully verified. A modified tree is refused,
     never silently repaired while a compiler or another candidate may consume it.
@@ -50,16 +63,16 @@ def verify_consumed_tree(archive, archive_hash, target, extract, marker, *, read
     with archive.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != archive_hash:
             raise RuntimeError("DEPENDENCY_ARCHIVE_CHANGED")
-    if inspect is not None and target.exists():
-        expected = inspect(archive)
-        if not expected or marker not in expected:
+    def checked_manifest(files):
+        if marker not in files:
             raise RuntimeError("DEPENDENCY_LAYOUT_INVALID")
-        if target.is_symlink():
-            raise RuntimeError("DEPENDENCY_LINK_FORBIDDEN")
-        if consumed is not None:
-            expected = {name: value for name, value in expected.items() if consumed(name)}
-        require_identity(target,identity(target),expected)
-        return {"schema": 1, "archive_sha256": archive_hash, "files": expected}
+        result = {"schema": 1, "archive_sha256": archive_hash, "files": files}
+        if locked_digest is not None and manifest_digest(result) != locked_digest:
+            raise RuntimeError("DEPENDENCY_CONSUMED_BYTES_CHANGED:" + str(target))
+        return result
+
+    if locked_digest is not None and target.exists():
+        return checked_manifest(identity(target))
     staging = Path(tempfile.mkdtemp(prefix="verified-extract-", dir=target.parent))
     published = False
     try:
@@ -67,6 +80,7 @@ def verify_consumed_tree(archive, archive_hash, target, extract, marker, *, read
         if not (staging / marker).is_file():
             raise RuntimeError("DEPENDENCY_LAYOUT_INVALID")
         expected = identity(staging)
+        manifest = checked_manifest(expected)
         if target.exists():
             if target.is_symlink():
                 raise RuntimeError("DEPENDENCY_LINK_FORBIDDEN")
@@ -74,7 +88,6 @@ def verify_consumed_tree(archive, archive_hash, target, extract, marker, *, read
         else:
             staging.rename(target)
             published = True
-        manifest = {"schema": 1, "archive_sha256": archive_hash, "files": expected}
         if readonly:
             return manifest
         temporary = target / ".content-manifest.json.tmp"

@@ -307,6 +307,7 @@ export function useWorkbench() {
       error.value = dirty.value ? "PROFILE_UNSAVED: 请先保存配置" : "TASK_NOT_SELECTED: 请选择任务";
       return;
     }
+    notice.value = "";
     const count = repeatMode.value === 'count' ? repeatCount.value : undefined;
     if (count !== undefined && !validCount(count)) {
       error.value = '循环次数必须是1到1000000之间的整数';
@@ -317,7 +318,6 @@ export function useWorkbench() {
     error.value = "";
     try {
       await session.submit(fingerprint, taskId, (id) => startTask(taskId, id, revision, locale, true, count));
-      if (alive) notice.value = "启动请求已接收；正在执行正式装配和启动检查";
     } catch (reason) { if (alive) error.value = formatApiError(reason); }
   }
 

@@ -216,6 +216,98 @@ workflow::Step step(std::string id, workflow::StepData data,
 
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--commit-pressure") {
+            struct PressurePorts final : MenuRetryPorts {
+                std::string reason = "SYSTEM_COMMIT_PRESSURE";
+                int misses = 1;
+                bool stop{}, after{};
+                std::uint64_t refused{}, passed{};
+                bool cancelled() const override { return stop; }
+                bool reusable(const contracts::FrameIdentity &) const override { return true; }
+                contracts::Observation recognize(const contracts::FrameEnvelope &f,
+                    const recognition::Request &q) override {
+                    auto result = MenuRetryPorts::recognize(f, q);
+                    if ((q.recognizer_id == "result") == after && misses > 0) {
+                        --misses;
+                        refused = f.identity.frame_id;
+                        result.outcome = contracts::RecognitionOutcome::Error;
+                        result.error_code = reason == "OOM" ? "OOM" : "RECOGNITION_RESOURCE_PRESSURE";
+                        result.evidence["pressure_reason"] = reason;
+                    } else {
+                        result.outcome = contracts::RecognitionOutcome::Hit;
+                        passed = f.identity.frame_id;
+                    }
+                    return result;
+                }
+            };
+            workflow::FlowProgram p;
+            p.revision = "pressure"; p.root_definition = "root";
+            recognition::Request scene{"scene", "1", {0,0,900,1600},
+                recognition::CustomParameters{"WvdVision", nlohmann::json::object()}};
+            auto result = scene; result.recognizer_id = "result";
+            workflow::Definition d; d.id = "root"; d.entry = "input";
+            d.steps.emplace("input", step("input", workflow::Input{scene,scene,{{"kind","Click"}},{0,0,900,1600}}, {"await"}));
+            d.steps.emplace("await", step("await", workflow::AwaitResult{result,5s,0ms,10ms},{"finish"}));
+            d.steps.emplace("finish", step("finish",workflow::Finish{}));
+            p.definitions.emplace("root",std::move(d));
+            for (const bool post : {false,true}) {
+                PressurePorts ports; ports.after = post;
+                runtime::FlowExecutor run(p,ports,8s);
+                runtime::TickResult t;
+                for (int i=0; i<12 && !ports.refused; ++i) t=run.tick();
+                if (!ports.refused || t.state!=runtime::TickState::Waiting ||
+                    run.progress_snapshot().at("wait_state")!="system_commit" ||
+                    ports.epoch!=unsigned(post) || run.has_unresolved_input()!=post)
+                    throw std::runtime_error("PRESSURE_WAIT_CHANGED_DELIVERY");
+                if (post && run.progress_snapshot().at("pending_inputs").at(0).size()!=13)
+                    throw std::runtime_error("PRESSURE_DROPPED_RECEIPT_FIELDS");
+                for (int i=0; i<12 && (t.state==runtime::TickState::Waiting ||
+                    t.state==runtime::TickState::Progress); ++i) t=run.tick();
+                if (t.state!=runtime::TickState::Completed || ports.passed<=ports.refused ||
+                    ports.epoch!=1 || run.has_unresolved_input())
+                    throw std::runtime_error("PRESSURE_FRESH_FRAME_OR_SINGLE_SUBMIT_FAILED:"+t.code);
+            }
+            for (const char *reason : {"RESOURCE_PRESSURE_SAMPLE_UNAVAILABLE","RESOURCE_ALLOCATION_PRESSURE","OOM"}) {
+                PressurePorts ports; ports.reason=reason;
+                runtime::FlowExecutor run(p,ports,8s);
+                const auto t=run.tick();
+                if (t.state!=runtime::TickState::Failed || ports.epoch ||
+                    t.code!=(ports.reason=="OOM" ? "OOM" : "RECOGNITION_RESOURCE_PRESSURE"))
+                    throw std::runtime_error("UNSAFE_PRESSURE_RETRIED");
+            }
+            PressurePorts unknown; unknown.mode="delivery_unknown"; unknown.after=true;
+            runtime::FlowExecutor unsafe(p,unknown,8s);
+            runtime::TickResult end;
+            for (int i=0; i<12 && !unknown.refused; ++i) end=unsafe.tick();
+            if (end.state!=runtime::TickState::Failed || unknown.epoch!=1 || !unsafe.has_unresolved_input())
+                throw std::runtime_error("UNKNOWN_INPUT_RETRIED_UNDER_PRESSURE");
+            PressurePorts cancel;
+            runtime::FlowExecutor stopped(p,cancel,8s);
+            stopped.tick(); cancel.stop=true;
+            if (stopped.tick().state!=runtime::TickState::Cancelled || cancel.epoch)
+                throw std::runtime_error("PRESSURE_STOP_FAILED");
+            PressurePorts short_budget;
+            runtime::FlowExecutor short_run(p,short_budget,100ms);
+            const auto limit=short_run.tick();
+            if (limit.state!=runtime::TickState::Waiting || limit.wake_at > std::chrono::steady_clock::now()+100ms)
+                throw std::runtime_error("PRESSURE_MOVED_TOTAL_DEADLINE");
+            std::this_thread::sleep_until(limit.wake_at);
+            if(short_run.tick().code!="FLOW_TOTAL_DEADLINE" || short_budget.epoch)
+                throw std::runtime_error("PRESSURE_TOTAL_DEADLINE_LOST");
+            PressurePorts persistent; persistent.misses=50;
+            runtime::FlowExecutor limited(p,persistent,8s);
+            const auto start=std::chrono::steady_clock::now();
+            for (int i=0; i<16; ++i) {
+                end=limited.tick();
+                if (end.state!=runtime::TickState::Waiting) break;
+                std::this_thread::sleep_until(end.wake_at);
+            }
+            if (end.state!=runtime::TickState::Failed || end.code!="RECOGNITION_RESOURCE_PRESSURE" ||
+                persistent.epoch || persistent.captures<2 || std::chrono::steady_clock::now()-start<3s)
+                throw std::runtime_error("PRESSURE_WAIT_UNBOUNDED");
+            std::cout<<"PASS fresh frame, preserved receipt, no replay, bounded wait and cancellation\n";
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--unknown-input-manual-stop")
             return manual_stop_contract::run();
         if (argc == 2 && std::string(argv[1]) == "--unknown-ancestor-reconnect-input")

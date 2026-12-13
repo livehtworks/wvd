@@ -76,7 +76,7 @@
 
 `NativePublisher` 是唯一发布器；`ExecutionPublication` 只管理一个派生槽位的复用和退出。相同 revision 核验原包身份后复用真实文件，不按请求新增整包。Coordinator 在 worker 输入前把槽位绑定到实际 RunStore；接管前失败撤回绑定及本次未接管目录，接管后不能因响应异常或快速完成撤包。
 
-版本改变时重新读原 run/result，核请求、程序版本、终态已保存、静止、明细完整和未结副作用。缺失/损坏、Unknown、pending 或活动租约均阻止替换。退出意图先持久化并绑定目录 FileID，再由原 Windows 句柄删除该派生槽位；部分失败只重试已登记的槽位，不换 UUID 堆积，不扫描旧 published。保留当前版本服务复用和最近诊断，不保留每个成功版本的完整副本。
+版本改变时重新读原 run/result，核请求、程序版本、终态已保存、静止、明细完整和未结副作用。缺失或损坏、送达未知、业务未结或活动租约均阻止替换。手动停止仅剩重连标题页等待时，若唯一输入为已发送的标题页点击、重连事件和步骤一致且没有未结业务，允许释放派生槽位。旧回执保持原样，不重放、不续跑、不计成功。退出意图先持久化并绑定目录 FileID，再由原 Windows 句柄删除该派生槽位。部分失败只重试已登记的槽位。
 
 `BundleLease` 冻结程序侧和资源侧成员、内容哈希与目录身份，识别、OCR 和 Session 共用同一租约。布局 marker 损坏必须拒绝；当前槽位出错不能到旧目录找替代包。既有无 marker 完整历史包仍按其严格格式只读解释，这不是新入口自动回退。可变作者原件不得直接作为可变运行输入。
 
@@ -85,6 +85,8 @@
 源码资源同步与候选打包是两个显式事务。`sync_authoring_resources()` 在冻结构建输入前生成包副本；`stage()` 只校验并写入本次拥有的空候选。候选旁 `.<current>.transactions/` 及 `.local/resource-generation/<pack>/` 保存 writer.lock、journal、prepared/previous 身份；持锁恢复上一笔，历史残留仍参与计量。保留 previous 不表示已实现长期上限。
 
 ## 存储额度与诊断
+
+旧 `published/.asset-sets` 仅计量存储。校验清单摘要、成员集合与实际长度，不为启动任务读取历史资源内容。当前执行包仍按冻结清单校验内容并持有租约。
 
 Application 对新准备核数据盘可用空间，发布核最坏物化量并留卷 2GiB 余量。整批实际保留预算上限 16GiB，续轮门禁 14GiB；`retained_budget_basis=bounded_execution_slot_and_run_v2` 表示槽位计一次、该批运行事实分别计量。`retained_reference_bytes` 按每轮逻辑引用累计，不能当物理占用。Windows 长度从文件句柄读取，避免仍打开事件文件的目录缓存漏计。额度不是磁盘预分配，也没有覆盖所有跨批历史或整个工作区。
 

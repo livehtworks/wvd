@@ -22,7 +22,7 @@ FLOW_REGRESSIONS = (
 )
 CASES = {
     "runtime": [("test_native_flow", ["--" + flag]) for flag in
-        (*FLOW_REGRESSIONS, "receipt-exception-safety", "exit-proof-causality", "input-effect-contract", "progress-contract",
+        (*FLOW_REGRESSIONS, "commit-pressure", "receipt-exception-safety", "exit-proof-causality", "input-effect-contract", "progress-contract",
          "unknown-input-manual-stop", "event-scope-copy-contract", "unknown-ancestor-reconnect-input")],
     "devices": [("test_native_devices", []), ("test_native_devices", ["--physical-gate-authority"]),
         ("test_native_devices", ["--input-context", "tests/fixtures/android-input/mumu15-input.txt"]),

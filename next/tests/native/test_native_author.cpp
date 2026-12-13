@@ -631,82 +631,83 @@ int snow_route_contract(int argc, char **argv) {
             nodes.at(name).at("max_hit") == 1, "SNOW_INPUT_REPLAY");
     }
     check(!nodes.contains("Dungeon_CallAutoMap0") && !nodes.contains("Enter_EnterNow") &&
+        !nodes.contains("Dungeon_SnowOpen") && !nodes.contains("Dungeon_SnowScan0") &&
         nodes.at("Dungeon_SnowResume").dump().find("movement_stopped") != std::string::npos &&
         nodes.at("Dungeon_SnowWait").dump().find("SnowChoose") == std::string::npos &&
-        nodes.at("Dungeon_SnowDone").dump().find("navigation_resume_unavailable") != std::string::npos,
+        nodes.at("Dungeon_SnowUnavailable").dump().find("navigation_resume_unavailable") != std::string::npos &&
+        nodes.at("Dungeon_SnowStalled").dump().find("region_stalled") != std::string::npos,
         "SNOW_SEARCH_GUARD");
-    // Simulate only the external screen transitions. Real flow, actions,
-    // business receipts and retry admission run through the normal executor.
     auto route = games::tasks::traverse_dungeon(plan, profile, images);
     route.entry = "Point0";
-    Driver driver(route, profile);
-    auto &p = driver.ports;
-    p.business.enter_dungeon();
-    bool on_map = false, paused = false, no_route = false;
-    auto scene = [&](bool inspect) {
-        on_map = inspect;
-        p.images = inspect ? std::set<std::string>{"mapFlag", "map_snow_r7_zh_hant", "dungeon_map_close_zh_hant", "chest"}
-                           : std::set<std::string>{"dungFlag", "chest_auto", "chest_auto_minus", "resume"};
-        if (no_route && !inspect) p.images.insert("navigation_no_route_zh_hant");
-    };
-    scene(false);
-    p.semantic_leaf = [&](const J &v) -> std::optional<bool> {
-        const auto mode = v.value("mode", "");
-        if (mode == "auto_route_moving") return !on_map;
-        if (mode == "navigation_resume_unavailable") return p.business.summary().at("chest_search_attempts") == 0;
-        if (mode == "auto_route_post" || mode == "region_changed") return true;
-        if (mode == "movement_stopped") return paused;
-        return std::nullopt;
-    };
-    p.after_input = [&](const std::string &path) {
-        if (path.find("SnowOpen") != std::string::npos) { no_route = false; scene(true); }
-        else if (path.find("SnowFound") != std::string::npos) scene(false);
-        else if (paused) { paused = false; no_route = true; scene(false); }
-    };
-    driver.until([&] { return driver.executor.current_step_id() == "SnowWait"; });
-    check(p.inputs.size() == 3 && p.inputs.back().find("SnowChoose") != std::string::npos, "SNOW_FIRST_SEARCH");
-    const auto before = p.captures;
-    driver.until([&] { return p.captures > before + 3; });
-    check(p.inputs.size() == 3, "SNOW_MOVING_RESELECTED");
-    paused = true;
-    driver.until([&] { return p.inputs.size() >= 7; });
-    check(p.inputs[3].find("SnowChoose") == std::string::npos && p.inputs[4].find("SnowOpen") != std::string::npos &&
-          p.inputs[6].find("SnowRetry") != std::string::npos, "SNOW_RESUME_BEFORE_RETRY");
-    // An empty map alone must not end navigation. A bright arrow may still
-    // report no route after the post-scan resume, or resume real movement.
+    // One search, only a resume after a pause. A fresh no-route result
+    // allows one retry even when the arrow remains bright.
     for (const int toast_delay : {-1, 0, 4}) {
-        const bool stranded = toast_delay >= 0;
-        route.entry = "SnowScan0";
-        auto empty = std::make_unique<Driver>(route, profile);
-        auto &ep = empty->ports;
-        ep.business.enter_dungeon();
-        ep.images = {"mapFlag", "map_snow_r7_zh_hant", "dungeon_map_close_zh_hant"};
-        std::size_t resume_frame = 0;
-        ep.semantic_leaf = [&](const J &v) -> std::optional<bool> {
+        auto trial = std::make_unique<Driver>(route, profile);
+        auto &p = trial->ports;
+        p.business.enter_dungeon();
+        p.images = {"dungFlag", "chest_auto", "chest_auto_minus", "resume"};
+        bool paused = false;
+        std::size_t resume_frame = 0, retry_frame = 0;
+        p.semantic_leaf = [&](const J &v) -> std::optional<bool> {
             const auto mode = v.value("mode", "");
-            if (mode == "navigation_resume_unavailable") return false;
-            if (mode == "auto_route_moving") return ep.images.contains("dungFlag");
-            if (mode == "movement_stopped" || mode == "auto_route_post") return true;
-            if (mode == "region_changed") return v.value("reset", false) || !stranded;
-            if (mode == "template" && v.value("image", "") == "navigation_no_route_zh_hant")
-                return stranded && resume_frame && ep.captures >= resume_frame + static_cast<std::size_t>(toast_delay);
+            if (mode == "auto_route_moving" || mode == "auto_route_post") return true;
+            if (mode == "navigation_resume_unavailable" || mode == "region_stalled") return false;
+            if (mode == "movement_stopped") return paused;
+            if (mode == "region_changed") return v.value("reset", false) || toast_delay < 0;
+            if (mode == "ocr") return false;
+            if (mode == "template" && v.value("image", "") == "navigation_no_route_zh_hant") {
+                if (retry_frame) return p.captures >= retry_frame + 2;
+                return toast_delay >= 0 && resume_frame && p.captures >= resume_frame + toast_delay &&
+                    p.captures < resume_frame + toast_delay + 6;
+            }
             return std::nullopt;
         };
-        ep.after_input = [&](const std::string &path) {
-            if (path.find("SnowEmpty") != std::string::npos) ep.images = {"dungFlag", "resume"};
-            else if (ep.images.contains("resume")) resume_frame = ep.captures;
+        p.after_input = [&](const std::string &path) {
+            if (path.find("SnowRetry") != std::string::npos) retry_frame = p.captures;
+            else if (paused) { paused = false; resume_frame = p.captures; }
         };
-        empty->until([&] { return ep.business.field("/task_step") == 1 ||
-            empty->executor.current_step_id() == "SnowBaseline"; }, 20s);
-        check(resume_frame && (toast_delay <= 0 || std::find(empty->trace.begin(), empty->trace.end(), "SnowEmptyAwait") != empty->trace.end()) &&
-              ep.inputs.size() == 7 && ep.inputs[5].find("SnowEmpty") != std::string::npos &&
-              ep.business.field("/task_step") == (stranded ? 1 : 0), "SNOW_EMPTY_BRIGHT_RESUME");
+        trial->until([&] { return trial->executor.current_step_id() == "SnowWait"; });
+        check(p.inputs.size() == 1 && p.inputs.front().find("SnowChoose") != std::string::npos, "SNOW_FIRST_SEARCH");
+        auto before = p.captures;
+        trial->until([&] { return p.captures > before + 3; });
+        check(p.inputs.size() == 1, "SNOW_MOVING_RESELECTED");
+        paused = true;
+        trial->until([&] { return toast_delay < 0 ? resume_frame && p.captures > resume_frame + 6 :
+            p.business.field("/task_step") == 1; }, 20s);
+        check(resume_frame && p.inputs[1].find("SnowChoose") == std::string::npos &&
+            (toast_delay < 0 ? p.inputs.size() == 2 && p.business.field("/task_step") == 0 :
+             p.inputs.size() == 3 && p.inputs[2].find("SnowRetry") != std::string::npos &&
+             retry_frame >= resume_frame + toast_delay + 6), "SNOW_RESUME_BEFORE_RETRY");
     }
+    auto empty = std::make_unique<Driver>(route, profile);
+    auto &ep = empty->ports;
+    ep.business.enter_dungeon();
+    ep.images = {"mapFlag", "trait"};
+    check(!ep.evaluate(nodes.at("Dungeon_HealingPanel").at("observation_args")) &&
+        !ep.evaluate({{"mode","supply_context"},{"phase","panel"}}), "SNOW_MAP_MISREAD_AS_PANEL");
+    ep.images = {"dungFlag", "chest_auto", "chest_auto_minus"};
+    ep.semantic_leaf = [&](const J &v) -> std::optional<bool> {
+        const auto mode = v.value("mode", "");
+        if (mode == "auto_route_moving" || mode == "auto_route_post") return true;
+        if (mode == "ocr") return !ep.inputs.empty() && v.dump().find("找不到寶箱") != std::string::npos;
+        return std::nullopt;
+    };
+    empty->until([&] { return ep.business.field("/task_step") == 1; }, 20s);
+    check(ep.inputs.size() == 1 && ep.inputs.front().find("SnowChoose") != std::string::npos, "SNOW_EMPTY_RETURN");
     auto production = games::recovery::with_boot_recovery(flow, true);
     games::tasks::localize_task_assets(production, catalogue, "zh-Hant");
     std::cout << games::tasks::locale_asset_coverage(production, "zh-Hant").dump() << std::endl;
     games::tasks::require_locale_asset_coverage(production, "zh-Hant");
-    games::tasks::compile_native_program(production, J::object(), "snow-route").validate();
+    auto program = games::tasks::compile_native_program(production, J::object(), "snow-route");
+    program.validate();
+    const auto depth_check = [&](auto &&self, const J &value, int depth) -> void {
+        check(depth <= 8, "SNOW_CONDITION_DEPTH");
+        if (value.is_object()) {
+            for (const auto &[key, child] : value.items())
+                self(self, child, key == "conditions" ? depth + 1 : 0);
+        } else if (value.is_array()) for (const auto &child : value) self(self, child, depth);
+    };
+    depth_check(depth_check, workflow::serialize(program), 0);
     production.nodes.at("Task_Dungeon_SnowFirst").at("observation_args")["field"] = "/invalid_snow_condition";
     bool bad_field = false;
     try { (void)games::tasks::compile_native_program(production, J::object(), "snow-invalid"); }
@@ -1125,7 +1126,9 @@ int run_author_cases(int argc, char **argv) {
             cv::RNG random(42); random.fill(marker, cv::RNG::UNIFORM, 0, 255);
             closure::check(cv::imwrite((root / "image/probe.png").string(), marker), "FIXTURE_WRITE_FAILED");
             recognition::Bundle bundle{root, "leaf-contract", {{"image/probe.png", platform::file_sha256(root / "image/probe.png")}}};
-            recognition::Service service(bundle, games::vision::native_handlers(J::object(), "en"));
+            recognition::MatchBudget::Headroom available{true,true,1ULL<<30,1ULL<<30};
+            auto admission = std::make_shared<recognition::MatchBudget>(128ULL<<20,[&]{return available;});
+            recognition::Service service(bundle, games::vision::native_handlers(J::object(), "en"),admission);
             cv::Mat image(1600, 900, CV_8UC3, cv::Scalar(34, 47, 63));
             marker.copyTo(image(cv::Rect(10, 10, 12, 12)));
             contracts::FrameEnvelope frame;
@@ -1188,6 +1191,17 @@ int run_author_cases(int argc, char **argv) {
                 contracts::RecognitionOutcome::Error, "ALTERNATIVE_BYPASSED_NESTED_INPUT_QUALIFICATION");
             closure::check(evaluate(J{{"mode","any"},{"conditions",J::array({leaf,missing})}}).outcome==
                 contracts::RecognitionOutcome::Error, "LEAF_ERROR_HIDDEN_BY_HIT");
+            available.system_bytes = 9ULL<<20;
+            ++frame.identity.frame_id;
+            const auto low = evaluate(leaf);
+            closure::check(low.outcome==contracts::RecognitionOutcome::Error &&
+                low.error_code=="RECOGNITION_RESOURCE_PRESSURE" &&
+                low.evidence.at("pressure_reason")=="SYSTEM_COMMIT_PRESSURE" &&
+                admission->stats().active_matches==0, "LOW_COMMIT_CLASSIFICATION_FAILED");
+            available.system_bytes = 1ULL<<30;
+            ++frame.identity.frame_id;
+            closure::check(evaluate(leaf).outcome==contracts::RecognitionOutcome::Hit,
+                "FRESH_FRAME_AFTER_COMMIT_PRESSURE_FAILED");
             service.cancel();
             closure::check(evaluate(leaf).outcome==contracts::RecognitionOutcome::Error, "CANCELLED_CACHE_RETURNED_HIT");
             std::cout << "PASS production leaf plan: 16 duplicate parallel leaves -> one match, cross-stage sharing, ROI/frame/epoch invalidation, Error and cancellation\n";
@@ -3595,11 +3609,14 @@ int run_author_cases(int argc, char **argv) {
             const auto owned = std::filesystem::absolute(argv[5]);
             const auto root = owned / "progress-service";
             check(!std::filesystem::exists(root), "PROGRESS_TEST_ROOT_MUST_BE_NEW");
-            const std::string member = "image/inn_leave_zh_hant.png";
             std::filesystem::create_directories(root / "image");
-            std::filesystem::copy_file(std::filesystem::path("packs/wvd") / member, root / member);
-            recognition::Service service({root, "combat-progress-test", {{member, platform::file_sha256(root / member)}}},
-                games::vision::native_handlers(J::object(), "zh-Hant"));
+            recognition::Bundle bundle{root, "combat-progress-test", {}};
+            for (const std::string member : {"image/inn_leave_zh_hant.png", "image/combatSpd.png",
+                                             "image/combatSpd_DHI.png", "image/combat_speed_on_zh_hant.png"}) {
+                std::filesystem::copy_file(std::filesystem::path("packs/wvd") / member, root / member);
+                bundle.files.push_back({member, platform::file_sha256(root / member)});
+            }
+            recognition::Service service(bundle, games::vision::native_handlers(J::object(), "zh-Hant"));
             contracts::FrameEnvelope frame;
             frame.identity.device_id = "isolated-combat-progress";
             frame.identity.game_id = "wvd";
@@ -3619,6 +3636,45 @@ int run_author_cases(int argc, char **argv) {
                 return service.evaluate(frame, frame.identity, request);
             };
             using O = contracts::RecognitionOutcome;
+            // Verify the compiled probes through the real recognizer, including an
+            // identical icon outside the control strip which cannot authorize a tap.
+            for (const auto *name : {"Speed","SpeedAlt"}) {
+                std::set<std::string> found;
+                auto inspect = [&](auto &&self, const J &v) -> void {
+                    if (v.is_object() && v.value("mode","")=="template") {
+                        const auto image=v.value("image","");
+                        if (image=="combatSpd" || image=="combatSpd_DHI") {
+                            check(v.at("roi")==J::array({0,930,120,210}) && v.at("threshold")==.8,
+                                  "COMBAT_SPEED_ROI_OR_THRESHOLD");
+                            found.insert(image);
+                        }
+                    }
+                    if(v.is_structured()) for(const auto &child:v) self(self,child);
+                };
+                inspect(inspect,graph.nodes.at(name));
+                check(found.size()==2,"COMBAT_SPEED_PROBES_MISSING");
+                const auto &params = graph.nodes.at(name).at("operation_args").at("target_recognition").at("parameters");
+                const auto icon = cv::imread((root / "image" / (params.at("image").get<std::string>() + ".png")).string());
+                check(!icon.empty(), "SPEED_ICON_MISSING");
+                auto scene = first.clone();
+                icon.copyTo(scene(cv::Rect{420, 600, icon.cols, icon.rows}));
+                fresh(scene);
+                check(evaluate(params).outcome == O::NoHit, "SPEED_OUTSIDE_STRIP_ACCEPTED");
+                icon.copyTo(scene(cv::Rect{21, 1010, icon.cols, icon.rows}));
+                fresh(scene);
+                const auto recognized = evaluate(params);
+                check(recognized.outcome == O::Hit && recognized.box && recognized.box->x == 21 &&
+                    recognized.box->y == 1010, "SPEED_BUTTON_NOT_LOCATED");
+                check(recognized.evidence.at("evidence").at("resources")
+                          .at("estimated_workspace_bytes").get<std::uint64_t>() < (3ULL << 20),
+                      "SPEED_MATCH_FULL_FRAME_WORKSPACE");
+            }
+            const auto &speed_on = graph.nodes.at("SpeedZh").at("operation_args").at("postcondition")
+                .at("parameters").at("conditions").at(0).at("conditions").at(1);
+            for (const auto *pixels : std::initializer_list<const cv::Mat *>{&first, &idle, &advanced, &glow_frames.front(), &glow_frames.back()}) {
+                fresh(*pixels);
+                check(evaluate(speed_on).outcome == O::Hit, "RECORDED_SPEED_BUTTON_MISSING");
+            }
             auto baseline = probe; baseline["reset"] = true;
             fresh(first);
             check(evaluate(baseline).outcome == O::Hit, "PROGRESS_BASELINE");

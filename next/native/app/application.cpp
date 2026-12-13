@@ -68,7 +68,8 @@ void budget_add(std::uint64_t &total, std::uint64_t value) {
     require(value <= retained_limit && total <= retained_limit - value, "BATCH_STORAGE_LIMIT");
     total += value;
 }
-std::uint64_t storage_tree_bytes(const std::filesystem::path &root) {
+std::uint64_t storage_tree_bytes(const std::filesystem::path &root,
+    std::map<std::string, std::uint64_t> *expected = nullptr) {
     if (!std::filesystem::exists(platform::extended_path(root))) return 0;
     require(!(GetFileAttributesW(platform::extended_path(root).c_str()) & FILE_ATTRIBUTE_REPARSE_POINT),
         "BATCH_STORAGE_INVENTORY_INVALID");
@@ -91,6 +92,13 @@ std::uint64_t storage_tree_bytes(const std::filesystem::path &root) {
                 GetFileType(file) == FILE_TYPE_DISK && GetFileSizeEx(file, &size) && size.QuadPart >= 0;
             if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
             require(valid, "BATCH_STORAGE_INVENTORY_INVALID");
+            if (expected) {
+                const auto relative = entry.path().lexically_relative(platform::extended_path(root)).generic_u8string();
+                const auto member = expected->find(std::string(relative.begin(), relative.end()));
+                require(member != expected->end() && member->second == static_cast<std::uint64_t>(size.QuadPart),
+                    "PUBLICATION_RESOURCE_SIZE_MISMATCH");
+                expected->erase(member);
+            }
             budget_add(bytes, static_cast<std::uint64_t>(size.QuadPart));
         }
         else require(entry.is_directory(), "BATCH_STORAGE_INVENTORY_INVALID");
@@ -98,7 +106,45 @@ std::uint64_t storage_tree_bytes(const std::filesystem::path &root) {
     return bytes;
 }
 std::uint64_t retained_storage_bytes(const std::filesystem::path &data) {
-    std::uint64_t bytes = platform::BundleLease::retained_resource_bytes(data / "published");
+    // Historical sets are never loaded by a task. Charge every byte, including
+    // manifests, without opening them as executable bundles or hashing payloads.
+    std::uint64_t bytes = 0;
+    const auto sets = platform::extended_path(data / "published" / ".asset-sets");
+    if (std::filesystem::exists(sets)) {
+        platform::OwnedBundleDirectory::require_no_pending(sets);
+        require(!(GetFileAttributesW(sets.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT), "BATCH_STORAGE_INVENTORY_INVALID");
+        std::size_t count = 0;
+        for (const auto &entry : std::filesystem::directory_iterator(sets)) {
+            const auto root = entry.path();
+            const auto path = root / "manifest.json";
+            require(++count <= 65536 && entry.is_directory() &&
+                !(GetFileAttributesW(root.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) &&
+                !(GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT), "BATCH_STORAGE_INVENTORY_INVALID");
+            const auto size = std::filesystem::file_size(path);
+            require(size <= 16ULL * 1024 * 1024, "PUBLICATION_RESOURCE_MANIFEST_INVALID");
+            std::ifstream file(path, std::ios::binary);
+            std::string text(static_cast<std::size_t>(size), '\0');
+            require(bool(file.read(text.data(), static_cast<std::streamsize>(size))), "PUBLICATION_RESOURCE_MANIFEST_INVALID");
+            const auto resource = J::parse(text);
+            require(resource.size() == 2 && resource.at("schema") == 1 && resource.at("files").is_array() &&
+                games::tasks::digest_handoff_json(resource) == platform::utf8(root.filename()),
+                "PUBLICATION_RESOURCE_MANIFEST_INVALID");
+            std::map<std::string, std::uint64_t> expected{{"manifest.json", size}};
+            std::string previous;
+            for (const auto &row : resource.at("files")) {
+                const auto name = row.at("path").get<std::string>();
+                const auto hash = row.at("sha256").get<std::string>();
+                platform::BundleLease::checked_relative(name);
+                require(row.size() == 3 && name > previous && row.at("bytes").is_number_unsigned() &&
+                    hash.size() == 64 && hash.find_first_not_of("0123456789abcdef") == std::string::npos,
+                    "PUBLICATION_RESOURCE_MANIFEST_INVALID");
+                expected.emplace("payload/" + name, row.at("bytes").get<std::uint64_t>());
+                previous = name;
+            }
+            budget_add(bytes, storage_tree_bytes(root, &expected));
+            require(expected.empty(), "BUNDLE_MANIFEST_INCOMPLETE");
+        }
+    }
     // Persistent caches remain chargeable across batches, including verified
     // sets retained after a request rolls back. No SHA/FileID discount here.
     for (const auto &root : {data / "published" / "asset-objects",

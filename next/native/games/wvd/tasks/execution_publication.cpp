@@ -92,6 +92,24 @@ std::filesystem::path run_path(const std::filesystem::path &data, const J &use) 
     need(it == relative.end(), "EXECUTION_PUBLICATION_RUN_INVALID");
     return data / relative;
 }
+// A stopped reconnect may leave a sent title-screen tap waiting for a
+// visual transition. Never replay it or mark the old run successful. It
+// does not own a business transaction or require the retired program.
+bool stopped_title_wait(const J &result) {
+    if (result.at("state") != "UserStopped" || result.value("reason", "") != "STOP_REQUESTED") return false;
+    const auto &pending = result.at("unresolved_inputs");
+    if (!pending.is_array() || pending.size() != 1) return false;
+    const auto &tap = pending.front();
+    if (!tap.is_object() || tap.value("delivery_state", "") != "Sent" || tap.value("delivery_unknown", true) ||
+        tap.value("source_path", "") != R"([{"native_node":"ReconnectBoot_Title"}])") return false;
+    const auto &event = result.at("execution").at("active_event");
+    if (!event.is_object() || event.value("event_id", "") != "wvd-bound-device-restarted" ||
+        event.value("handler_entry", "") != "ReconnectBoot_Title@await") return false;
+    for (const auto *key : {"pending_combat", "pending_chest", "healing_delivery_unknown",
+                            "chest_search_unknown", "revival_pending", "death_prompt_pending"})
+        if (result.at("business").value(key, true)) return false;
+    return true;
+}
 void require_settled(const std::filesystem::path &data, const J &use) {
     if (use.is_null()) return; // never handed to Coordinator
     const auto run = run_path(data, use);
@@ -107,19 +125,22 @@ void require_settled(const std::filesystem::path &data, const J &use) {
     need((state == "Completed" || state == "Failed" || state == "UserStopped") &&
         result.at("quiescent") == true && result.at("result_saved") == true &&
         result.at("details_complete") == true && result.at("storage_error") == "" &&
-        result.value("unresolved_inputs", J::array()).empty() &&
+        (result.value("unresolved_inputs", J::array()).empty() || stopped_title_wait(result)) &&
         !handoff_has_unconfirmed_effect(result.at("business")), "EXECUTION_PUBLICATION_UNSETTLED");
 }
-void check_slot(const std::filesystem::path &slot) {
+std::string check_slot(const std::filesystem::path &slot) {
     Owner::require_no_pending(slot);
     for (const auto &entry : std::filesystem::directory_iterator(slot)) {
         const auto name = entry.path().filename().native();
         need(name == L"bundle" || name == L".asset-sets", "EXECUTION_PUBLICATION_UNKNOWN_ENTRY");
     }
-    // Both consumers validate every member; no unknown source tree is adopted.
+    // open_publication validates the referenced set. Check orphan sets too
+    // before retirement, without re-opening the same program for its revision.
+    std::string revision;
     if (std::filesystem::exists(slot / "bundle"))
-        (void)platform::BundleLease::open_publication(slot / "bundle");
+        revision = platform::BundleLease::open_publication(slot / "bundle")->revision();
     (void)platform::BundleLease::retained_resource_bytes(slot);
+    return revision;
 }
 }
 ExecutionPublication::ExecutionPublication(std::filesystem::path data_root)
@@ -140,11 +161,7 @@ void ExecutionPublication::prepare(const std::string &revision) const {
     if (state.at("phase") == "ready") {
         verify_slot_identity(slot, state);
         require_settled(data_, state.at("use"));
-        check_slot(slot);
-        if (std::filesystem::exists(destination())) {
-            auto bundle = platform::BundleLease::open_publication(destination());
-            if (bundle->revision() == revision) return;
-        }
+        if (check_slot(slot) == revision) return;
         // Commit intent BEFORE deleting. A crash/partial delete resumes only
         // this proven derived slot, never a historical published/ directory.
         state["phase"] = "retiring";

@@ -89,7 +89,7 @@ inline void continue_inn_notice(C &graph, const std::string &name, const J &scen
     graph.click(name, scene, vision::notice_advance_arrow(), post, std::move(next));
 }
 inline void close_character(C &graph, const std::string &name, const J &post, J next) {
-    const auto character = vision::character_page();
+    const auto character = C::all({vision::character_page(), C::absent(C::image("mapFlag"))});
     graph.fixed_click(name, character, post, {66, 1500}, std::move(next));
     graph.retry_menu_input(name, character, 3000);
 }

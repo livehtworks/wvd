@@ -7,6 +7,7 @@
 #include <opencv2/imgproc.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <iostream>
+#include <sstream>
 
 int main(int argc, char **argv) {
     try {
@@ -115,7 +116,18 @@ int main(int argc, char **argv) {
             // Reuse real pixels at the production skill/modal/card ROI sizes.
             for (const cv::Rect roi : {cv::Rect{0,600,900,1000}, {0,1150,900,450}, {0,930,450,180}}) {
                 const auto matches = engine.recognize(image(roi));
-                std::cout << "real_roi=" << roi << " matches=" << matches.size() << '\n';
+                const auto held = wvd::platform::sample_memory();
+                if (!held.process_ok) throw std::runtime_error("OCR_MEMORY_MEASUREMENT_FAILED");
+                std::ostringstream result;
+                for (const auto &m : matches)
+                    result << m.box.x << ',' << m.box.y << ',' << m.box.width << ',' << m.box.height
+                           << ':' << m.text.size() << ':' << m.text << ':' << std::hexfloat << m.score << '\n';
+                const auto bytes = result.str();
+                const auto digest = wvd::platform::bytes_sha256({
+                    reinterpret_cast<const std::uint8_t *>(bytes.data()), bytes.size()});
+                std::cout << "real_roi=" << roi << " matches=" << matches.size()
+                          << " sha256=" << digest << " held=" << held.private_bytes
+                          << " peak_working=" << held.peak_working_set_bytes << '\n';
                 if (matches.empty()) throw std::runtime_error("REAL_OCR_MATCHES_MISSING");
             }
         } else {

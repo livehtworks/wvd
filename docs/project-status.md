@@ -4,21 +4,23 @@
 
 ## 产品与交付
 
-- 当前运行版本基于 `7ec18c2a` 及本地未提交的深雪行程 7 改动。构建、打包、预检和空闲部署通过。
-- 正式包 `next/dist/wvd-next-snow7-arrival/`，EXE SHA256 `53f7719e2afb50a1db934f5ef7ac8c6c5200c1fcd74e68ecdcc6dbc0ad529a2e`。产品输入摘要和文件清单见包内 `DELIVERY_STATUS.json`。
+- 正式版本基于 `a8bfeba7` 加本地发布工具、任务启动和繁中行程 7 修复。工作台已支持全局次数和一直循环，默认 1 次。
+- 正式包 `next/dist/wvd-next-snow-search/`，EXE SHA256 `2c70707caaecf0406f64df3ad8d19ea20389c07bc879e10a07954bf8ff681c38`。产品输入及文件清单见包内 `DELIVERY_STATUS.json`。
 - 正式 data-root：`D:/programcode/python/wvd/next/.local/c11-flow-product/data`；端口 17654。配置、用户流程、请求和运行事实的权威见[数据与接口](../next/docs/data-authority.md)。
-- 实例 `E6883535-C853-4DD7-9D0A-FB45DD33B369` 的 run 1 已自动返哈肯并回村，`Completed`，已保存、静止、无未结输入。MuMu 实例 2 重启后已恢复原游戏，手动补给后停在村庄。服务空闲，未启用循环或监控。
+- 实例 `BC626221-1F2F-48C4-A589-0610D296CA5F` 已验证服务身份、页面、配置及工作流。深雪独立实测不计入巨人悬赏。
 
 ## 设备与批次
 
 - MuMu 安装 `F:/Applications/MuMuPlayer`，版本 6.8.8.0；原 0/1/2 实例、名称和游戏数据保留。三盘首次开机前 SHA 相同，三实例启动、新建默认 F 盘、原实例 2 游戏页及 WVD IPC 取图已验证。
 - 正式 EMU_PATH 已经 revision CAS 更新为 F 盘 Android 15 EXE；绑定实例 2、ADB `127.0.0.1:16448`、原 VPN 保持。迁移经过归入项目入口中的 Git 历史快照。
 - 独立目标 `giant-200-20261030-a81556d0ff4449fea1fd1294c2779065`：**24/200，剩 176，暂停**。账本 `next/.local/giant-200-20261030/goal-ledger.json`；最后停止半轮不计成功，与其它根目标不合并。
+- 行程 7 独立 100 次请求 `dh7-snow-100-aa9759ee8f33472fb93696fc4becc981` 已从本实例 run 4 启动，单轮验证另计。完成数与终态查工作台和运行回执。
 
 ## 已交付与限制
 
-- 繁中深雪 `DH-7f-auto` 使用「普通战斗」，从「悬赏巨人」复制并去除爱丽丝全部技能。离线路线、无路、语言覆盖、战斗和巨人回归通过。实机从行程 7 矿山战斗恢复。原包 run 4 结算 1 战 1 箱后因找箱字段未注册失败，已统一注册及编译检查。修复后 `runs/F088FCAF-8C91-43F9-98FB-6E0D4413786A/1/result.json` 结算 4 战 5 箱，智能找箱 2 次，爱丽丝直接普攻 4 次，未点 Auto。发现无箱后重复查图，主动停止，未计整轮成功。
-- 当前包已在实机识别迟到的无路提示并返村。小地图亮度变化仍可能触发额外查图，现场多查一次。返程独立请求无新遭遇，走 `SupplySkipped`，上段已到期的补给由人工标准房住宿 200 G 完成，背包补充、全员 HP/MP/SP 回满。尚未验证从城镇出发到自动住宿的同一请求全程。繁中「找不到宝箱」提示及行程 8 素材仍缺。
+- 繁中深雪行程 7 `DH-7f-auto` 使用已保存的任务覆盖。当前实例 `runs/BC626221-1F2F-48C4-A589-0610D296CA5F/3/result.json` 已核对完整单轮，从城镇直达行程 7，结算 7 战、3 箱、1 次复起，确认无路后返村并完成旅店补给。无开图、无重启。独立无箱提示文字仍待实机命中。
+- 识别资源压力与 MuMu 元数据查询超时均可中断批次。正式打包耗时 20.8 秒，服务切换 5 秒，本次百轮启动的任务发布耗时 12.8 秒。
+- 本地未部署的识别修复已限制倍速模板范围、调整 OCR 临时内存管理并为短时系统提交不足增加有界等待。离线已核对倍速按钮位置、压力等待与输入回执、OCR 结果一致性。正式实例仍使用上面的版本，实机效果待验证。
 
 - 新任务、工作流和续轮已统一到单个派生执行槽位；同 revision 复用，退出版本前核终态、未结副作用和租约。requests/runs 仍是原权威，旧 published 未因新修复自动清理。最小回执：`next/.local/retained-evidence/publication-lifecycle.json`。
 - 战斗攻击菜单缺失的停滞检测、选人网格、迟到奖励和同 owner Boot 接续已有修复；下方战斗证据只证明其明确范围，不证明全部故障或长期稳定性已解决。
@@ -27,7 +29,7 @@
 
 ## 当前恢复材料
 
-- 正式符号 `next/.local/deployment-recovery/snow7-arrival/automationd.pdb`，GUID `92997ab5-efb2-4e86-a59a-520d07dca97c`，Age 12。上一部署 `next/dist/wvd-next-snow7-return/` 与同名恢复目录符号 Age 11。配置及工作流经核对与 `next/.local/dh7-zh-261213/pre-deploy.zip` 一致。该目录保留 Auto 误带及亮箭头无路原帧。
+- 正式符号 `next/.local/deployment-recovery/snow-search/automationd.pdb`，GUID `92997ab5-efb2-4e86-a59a-520d07dca97c`，Age 17。上一包 `next/dist/wvd-next-snow-direct/`，对应恢复目录 `next/.local/deployment-recovery/snow-direct/` 内为 Age 16 符号及已核对的 `pre-deploy.zip`。自动战斗和无路证据见 `next/.local/dh7-zh-261213/`。
 - 较早的回滚包 `next/dist/wvd-next-native/` 的 EXE SHA256 为 `8203a84e45c921d5f20630f87f5875f85f787aa56d7c96f68e44feba4a9c0753`。对应符号在 `next/.local/deployment-recovery/execution-publication/current-symbols/automationd.pdb`（同 GUID，Age 8），该恢复目录另有旧配置快照。保留 `next/dist/.wvd-next-native.transactions/previous-172152ed442943549bea59583029b8c5` 和原 49ad/284e 必要材料。
 
 ## 未结问题
@@ -36,7 +38,7 @@
 | --- | --- | --- |
 | P0 存储生命周期 T0 | 逐轮整包已改为单执行槽位；跨批次 requests/runs 的长期保留、归档后读取/防重及退出条件仍未完整交付。旧维护器将恢复原件放普通 trash 的缺口仍在，原件已缺失。 | 先确定有边界的业务历史保留设计及受保护恢复位置，验证真实读取/防重/失败恢复，再按独立授权实施；不继续旧目录转换，不宣称整体回滚可用。 |
 | P1 游戏停滞与模拟器崩溃 | 12 月 13 日 01:58:05、07 出现 nvlddmkm 153，01:58:10 实例 2 在 libRenderer.dll+0x92c299 致命退出。驱动与渲染库的因果关系、历史故障及游戏冻结原因仍未确认。 | 以本次转储和模块版本对照复发现场，不套用旧库偏移。 |
-| P1 内存归因 | 同进程 5 个 Completed 样本的 Session/OCR/Recognizer live=0、句柄稳定，但 HeapSummary allocated 仍有 377,114 字节差额未归因；停止半轮不参与完整轮比较。 | 同阶段且身份完整的最小分配证据；历史采集超限/缺第二 join 保持失败，不能重复大采集碰成功。 |
+| P1 内存归因 | 正式版 run 1 故障时系统提交余量 8.7 MiB。百轮批次 run 4–11 清理后堆已分配量在 13.3–18.7 MiB 间波动，核心对象存活数均为零，未见连续增长。 | 对比同实例 `memory-lifecycle.json` 的同阶段样本。历史 5 轮 377,114 字节差额与失败采集仍未归因。 |
 | P2 设计承接与验收缺口 | 动态 Boot 的资源依赖冻结、业务工厂直接生成强类型程序尚未完整承接；当前仍经已验证的 JSON 编译入口。全任务长期运行及全部第三方最坏停止时间没有证明。 | 按真实调用链限定改动与验收，保持现入口唯一所有者；未接入的新设计不能冒称可用。 |
 | P2 素材与历史恢复限制 | 部分随机/维护/特殊页面缺原帧；旧工作区 17 处修改有 49 份原始版本及补丁，但忽略材料整树恢复不可保证，部分旧 EXE 无匹配 PDB。 | 保留现有证据和用户资产；明确缺失范围，不猜素材、补造记录或恢复保证，不阻塞无关正常开发。 |
 
