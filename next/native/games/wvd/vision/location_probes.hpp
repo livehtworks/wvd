@@ -28,6 +28,22 @@ inline nlohmann::json resource(const char *id, const char *locale = "") {
     }();
     return recipes.at(std::string(id) + (locale[0] ? std::string("|") + locale : ""));
 }
+inline nlohmann::json selection_menu_probes(const std::string &locale) {
+    using J = nlohmann::json;
+    auto probes = J::array();
+    // Only a confirmed selection menu excludes a revival prompt. A single
+    // destination visible under a modal must not suppress OCR.
+    if (locale == "zh-Hant") {
+        auto menu = [](const char *first, const char *second) {
+            return J{{"mode","all"},{"conditions",J::array({
+                resource(first,"zh-Hant"), resource(second,"zh-Hant")})}};
+        };
+        probes.push_back(menu("outskirts.snow","outskirts.return.village"));
+        probes.push_back(menu("outskirts.snow.r2","outskirts.snow.r3"));
+        probes.push_back(menu("outskirts.snow.r6","outskirts.snow.r7"));
+    }
+    return probes;
+}
 inline nlohmann::json royal_city() { return resource("city.royal.identity"); }
 inline nlohmann::json fortress_city() { return resource("city.fortress.identity"); }
 inline nlohmann::json inn_button() { return resource("city.inn.entry"); }

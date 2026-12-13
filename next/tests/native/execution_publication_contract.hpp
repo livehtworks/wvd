@@ -7,6 +7,9 @@
 #include "platform/execution_timing.hpp"
 #include "games/wvd/tasks/run_builder.hpp"
 #include "games/wvd/navigation/dungeon_entry.hpp"
+#include "games/wvd/recovery/boot.hpp"
+#include "games/wvd/state.hpp"
+#include "storage/legacy_import.hpp"
 #include "games/wvd/tasks/locale_assets.hpp"
 #include "games/wvd/tasks/native_program.hpp"
 #include "games/wvd/tasks/quest_catalog.hpp"
@@ -252,14 +255,23 @@ inline int recorded(const fs::path &root) {
     };
     games::WvdQuestCatalog quests(J::parse(std::ifstream("packs/wvd/parameters/legacy-quests.json")));
     auto graph=games::navigation::enter_dungeon(games::WvdTaskPlan::parse(quests.at("DH-7f-auto"),"zh-Hant"));
-    games::tasks::localize_task_assets(graph,J::parse(std::ifstream("resources/authoring/semantic-assets.json")),"zh-Hant");
+    const auto catalogue=J::parse(std::ifstream("resources/authoring/semantic-assets.json"));
+    auto startup=games::recovery::with_boot_recovery(graph,true);
+    games::tasks::localize_task_assets(startup,catalogue,"zh-Hant");
+    const auto boot=games::tasks::compile_native_program(startup,J::object(),revision);
+    const auto &ready=std::get<workflow::Observe>(boot.definitions.at(boot.root_definition).steps.at("Boot_Ready").data).request;
+    games::tasks::localize_task_assets(graph,catalogue,"zh-Hant");
     const auto entry=games::tasks::compile_native_program(graph,J::object(),revision);
     const auto &steps=entry.definitions.at(entry.root_definition).steps;
     const auto &floor_input=std::get<workflow::Input>(steps.at("Step1Found").data);
     const auto &post=std::get<workflow::AwaitResult>(steps.at("Step1Found@await").data).condition;
     const auto &menu=std::get<workflow::AwaitResult>(steps.at("Step0Fallback0Present@await").data).condition;
+    auto profile=storage::LegacyConfigImporter(J::parse(std::ifstream("packs/wvd/parameters/legacy-config-fields.json")))
+        .parse({{"GENERAL", J::object()}}).values;
+    games::WvdRunState business(std::move(profile), {"recorded-entry",1,std::make_shared<contracts::SteadyClock>()});
+    business.enter_segment(contracts::SegmentBoundary::Initial,1,0);
     const auto expect=[&](const recognition::Request &request,bool hit,const char *stage) {
-        auto result=service.evaluate(frame,frame.identity,request);
+        auto result=service.evaluate(frame,frame.identity,request,&business);
         if (result.outcome!=(hit ? contracts::RecognitionOutcome::Hit : contracts::RecognitionOutcome::NoHit))
             throw std::runtime_error(std::string(stage)+":"+result.error_code);
         return result;
@@ -283,10 +295,12 @@ inline int recorded(const fs::path &root) {
     const auto &area=std::get<workflow::Input>(steps.at("Step0Found").data);
     auto region=verify_selection(area,"OUTSKIRTS");
     need(region.center && region.center->x==655 && region.center->y==881,"OUTSKIRTS_CLICK_POSITION");
+    expect(ready,true,"BOOT_OUTSKIRTS");
     expect(menu,true,"OUTSKIRTS_MENU_CHANGED");
     expect(std::get<workflow::AwaitResult>(steps.at("Step0Found@await").data).condition,false,"MENU_NOT_FLOOR_LIST");
     load_frame("list.png");
     auto target=verify_selection(floor_input,"R7_LIST");
+    expect(ready,true,"BOOT_FLOOR_LIST");
     expect(menu,true,"MENU_CHANGED");
     need(target.center && target.center->x==655 && target.center->y==702,"R7_CLICK_POSITION");
     expect(post,false,"LIST_NOT_ARRIVAL");
@@ -305,7 +319,7 @@ inline int recorded(const fs::path &root) {
                 throw std::runtime_error("CHEST_STAGE_MISMATCH:"+name+":"+phase+":"+observed.error_code);
         }
     }
-    std::cout<<"PASS recorded stopped transition, city/dungeon vs shop, title provenance, R7 menu/target/arrival, animation/disarm/reward\n";
+    std::cout<<"PASS recorded stopped transition, city/dungeon vs shop, title provenance, Boot and R7 menu/target/arrival, animation/disarm/reward\n";
     return 0;
 }
 inline int run(const fs::path &root) {

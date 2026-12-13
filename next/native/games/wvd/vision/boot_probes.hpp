@@ -111,6 +111,7 @@ inline nlohmann::json boot_probes(bool transient, const std::string &locale = {}
     // Shared city icons prove readiness, not city identity; task guards still locate the city.
     probes.push_back(city_screen());
     // 郊外和哈肯楼层菜单也是可交给任务继续收敛的稳定场景；它们不是城市完成证据。
+    for (const auto &menu : selection_menu_probes(locale)) probes.push_back(menu);
     probes.push_back(outskirts_return_button());
     probes.push_back(harken_floor_menu());
     // 公会页也属于已启动的稳定游戏画面；从工作台直接运行子流程时不能卡在启动门禁。
