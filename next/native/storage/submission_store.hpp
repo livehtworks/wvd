@@ -211,6 +211,31 @@ class SubmissionStore {
     }
     void save(const std::string &id, const J &intent, const J &receipt, bool replace) {
         std::lock_guard lock(mutex_);
+        save_locked(id, intent, receipt, replace);
+    }
+    // The original request is the only durable counter, including after restart.
+    void record_cycle(const std::string &id, std::uint64_t count, const std::string &instance,
+                      std::uint64_t run, const std::string &cycle_id) {
+        std::lock_guard lock(mutex_);
+        require_writable_locked();
+        const auto row = read(root_ / (key(id) + ".json"));
+        const auto &intent = row.at("intent");
+        auto receipt = row.at("receipt");
+        const auto state = receipt.value("state", "");
+        if (row.at("request_id") != id || intent.at("kind") != "task" ||
+            !intent.at("request").value("repeat", false) || !count || !run || instance.empty() ||
+            (state != "preparing" && state != "submitted") ||
+            count > intent.at("request").value("repeat_count", (std::numeric_limits<std::uint64_t>::max)()) ||
+            receipt.value("completed_cycles", std::uint64_t{}) != count - 1 ||
+            (count == 1 && cycle_id != id) ||
+            (count > 1 && receipt.at("last_completed_run").at("request_id") == cycle_id))
+            throw std::runtime_error("REQUEST_CYCLE_CONFLICT");
+        receipt["completed_cycles"] = count;
+        receipt["last_completed_run"] = {{"instance", instance}, {"run_id", run}, {"request_id", cycle_id}};
+        save_locked(id, intent, std::move(receipt), true);
+    }
+  private:
+    void save_locked(const std::string &id, const J &intent, J receipt, bool replace) {
         require_writable_locked();
         if (!intent.is_object() || !receipt.is_object() ||
             (receipt.contains("state") && !receipt.at("state").is_string()))
@@ -226,7 +251,13 @@ class SubmissionStore {
             const auto old = read(path);
             if (old.at("request_id") != id || old.at("intent") != intent)
                 throw std::runtime_error("IDEMPOTENCY_CONFLICT");
-            was_pending = pending_receipt(old.at("receipt"));
+            // A fast first cycle can finish before submission acknowledgement.
+            const auto &prior = old.at("receipt");
+            if (prior.contains("completed_cycles") && !receipt.contains("completed_cycles")) {
+                receipt["completed_cycles"] = prior.at("completed_cycles");
+                receipt["last_completed_run"] = prior.at("last_completed_run");
+            }
+            was_pending = pending_receipt(prior);
             previous = std::filesystem::file_size(path);
             if (previous > bytes_) { capacity_known_ = false; block("REQUEST_HISTORY_ACCOUNTING_INVALID", path); require_writable_locked(); }
             if (was_pending && !pending_intents_) {

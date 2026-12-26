@@ -178,6 +178,13 @@ struct ApplicationAssemblyTestAccess {
         app.submission_ = {{"state","failed"},{"request_id","new"},{"error","RUN_REOBSERVATION_REQUIRED"}};
         app.submission_intent_ = {{"kind","task"},{"request",{{"task_id","DH-7f-auto"},{"repeat_count",50}}}};
     }
+    static nlohmann::json repeat_intent(const std::string &id, const std::string &task) {
+        return {{"kind","task"},{"request",{{"request_id",id},{"task_id",task},{"repeat",true},{"repeat_count",2}}}};
+    }
+    static void admit_repeat(Application &app, const std::string &id, const std::string &task) {
+        app.submission_store_->save(id, repeat_intent(id,task),
+            {{"request_id",id},{"state","submitted"},{"run_id",app.coordinator_->snapshot().run_id}}, false);
+    }
     static void watch(Application &app, const std::shared_ptr<devices::DeviceConnection> &backend,
                       const std::string &id) {
         {
@@ -187,12 +194,14 @@ struct ApplicationAssemblyTestAccess {
             app.submission_ = {{"state","started"},{"request_id",id},{"run_id",app.active_run_id_}};
             app.submission_intent_ = {{"kind","task"},{"request",{{"task_id","Scorpionesses"},{"repeat_count",2}}}};
         }
+        admit_repeat(app,id,"Scorpionesses");
         app.watch_task_session({{"task_id", "Scorpionesses"}, {"repeat", true}, {"repeat_count", 2}},
             nlohmann::json::object(), nlohmann::json::object(), backend, id, std::make_shared<std::atomic<int>>(1));
     }
     static void watch_budget(Application &app, const std::shared_ptr<devices::DeviceConnection> &backend,
         const std::string &id, const nlohmann::json &stored, const std::string &task) {
         { std::lock_guard lock(app.mutex_); app.active_run_id_ = app.coordinator_->snapshot().run_id; app.active_session_request_id_ = id; }
+        admit_repeat(app,id,task);
         app.watch_task_session({{"task_id",task},{"resource_locale","zh-Hant"},
             {"repeat",true},{"repeat_count",2}}, stored, app.effective_profile_values(task,stored),
             backend,id,std::make_shared<std::atomic<int>>(1));
@@ -797,10 +806,10 @@ int resource_application_batch(const std::filesystem::path &pack, const std::fil
     const auto after_cache=cache_bytes();
     require_closure(after.at("repeat").at("retained_reference_bytes").get<std::uint64_t>()>
         before.at("repeat").at("retained_reference_bytes").get<std::uint64_t>(),"BATCH_LOGICAL_REFERENCE_DID_NOT_GROW");
-    require_closure(after.at("repeat").at("retained_budget_bytes").get<std::uint64_t>()>
-        before.at("repeat").at("retained_budget_bytes").get<std::uint64_t>(),"BATCH_RETAINED_BUDGET_DID_NOT_GROW");
+    require_closure(before.at("repeat").at("retained_budget_bytes")==before_cache+stable_first_run,
+        "BATCH_INITIAL_BUDGET_MISMATCH");
     const auto ref_delta=after.at("repeat").at("retained_reference_bytes").get<std::uint64_t>()-before.at("repeat").at("retained_reference_bytes").get<std::uint64_t>();
-    const auto budget_delta=after.at("repeat").at("retained_budget_bytes").get<std::uint64_t>()-before.at("repeat").at("retained_budget_bytes").get<std::uint64_t>();
+    const auto budget_delta=after.at("repeat").at("retained_budget_bytes").get<std::int64_t>()-before.at("repeat").at("retained_budget_bytes").get<std::int64_t>();
     std::uint64_t second_logical{};
     for (const auto &[name, hash] : second->manifest()) { (void)hash; second_logical += second->member_size(name); }
     const auto second_run_bytes=tree_bytes(second_view.store->directory());
@@ -810,9 +819,14 @@ int resource_application_batch(const std::filesystem::path &pack, const std::fil
         {"before_cache", before_cache}, {"after_cache", after_cache},
         {"reference_delta", ref_delta}, {"budget_delta", budget_delta}};
     std::ofstream(root/"budget-observation.json") << accounting.dump(2);
-    require_closure(tree_bytes(first_run)==stable_first_run,"BATCH_PRIOR_RUN_CHANGED:"+accounting.dump());
+    const auto progress = storage::SubmissionStore(data / "requests").replay("batch-first", A::repeat_intent("batch-first",task));
+    require_closure(progress && progress->at("completed_cycles")==1 &&
+        progress->at("last_completed_run").at("run_id")==started.run_id &&
+        progress->at("last_completed_run").at("instance")==first_view.instance_id &&
+        progress->at("last_completed_run").at("request_id")=="batch-first" &&
+        !std::filesystem::exists(first_run),"BATCH_RECORDED_CYCLE_NOT_RETIRED:"+accounting.dump());
     require_closure(ref_delta==second_logical+second_run_bytes,"BATCH_LOGICAL_DELTA_MISMATCH:"+accounting.dump());
-    require_closure(after.at("repeat").at("retained_budget_bytes")==after_cache+stable_first_run+second_run_bytes,
+    require_closure(after.at("repeat").at("retained_budget_bytes")==after_cache+second_run_bytes,
         "BATCH_RETAINED_BYTES_MISMATCH:"+accounting.dump());
     require_closure(!std::filesystem::exists(data/"published"/second_view.request_id),"BATCH_CREATED_REQUEST_DIRECTORY");
     const auto stable_second=tree_bytes(second_view.store->directory());std::this_thread::sleep_for(100ms);

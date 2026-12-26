@@ -374,6 +374,23 @@ int main(int argc, char **argv) {
             store.record_memory_boundary("worker_joined", {{"private_bytes", 123}});
             if (std::filesystem::exists(store.directory() / "memory-lifecycle.json"))
                 throw std::runtime_error("HISTORY_MEMORY_OFF_IGNORED");
+            stream.close();
+            store.retire_diagnostics();
+            if (!std::filesystem::exists(store.directory() / "execution-events.jsonl"))
+                throw std::runtime_error("UNCOMMITTED_HISTORY_REMOVED");
+            contracts::RunSnapshot receipt;
+            receipt.run_id = 1;
+            receipt.state = contracts::RunState::Completed;
+            receipt.quiescent = receipt.details_complete = true;
+            store.save_terminal(receipt, contracts::SessionResult{}, journal.read());
+            store.retire_diagnostics();
+            store.retire_diagnostics();
+            const auto saved_receipt = storage::RunStore::read_summary(store.directory());
+            if (std::filesystem::exists(store.directory() / "execution-events.jsonl") ||
+                !saved_receipt.at("events").at("events").empty() ||
+                saved_receipt.at("events").at("last_seq") != 20 ||
+                saved_receipt.at("state") != "Completed" || !saved_receipt.at("result_saved").get<bool>())
+                throw std::runtime_error("RUN_RECEIPT_RETIREMENT_INVALID");
             storage::RunStore failed(data_root, "history", 2, {{"kind", "isolated"}});
             std::filesystem::create_directory(failed.directory() / "execution-events.jsonl");
             failed.append_event({{"seq", 1}});

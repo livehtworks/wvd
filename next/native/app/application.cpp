@@ -69,13 +69,14 @@ void budget_add(std::uint64_t &total, std::uint64_t value) {
     total += value;
 }
 std::uint64_t storage_tree_bytes(const std::filesystem::path &root,
-    std::map<std::string, std::uint64_t> *expected = nullptr) {
+    std::map<std::string, std::uint64_t> *expected = nullptr, bool run_history = false) {
     if (!std::filesystem::exists(platform::extended_path(root))) return 0;
     require(!(GetFileAttributesW(platform::extended_path(root).c_str()) & FILE_ATTRIBUTE_REPARSE_POINT),
         "BATCH_STORAGE_INVENTORY_INVALID");
     std::uint64_t bytes = 0;
     std::size_t entries = 0;
     for (const auto &entry : std::filesystem::recursive_directory_iterator(platform::extended_path(root))) {
+        if (run_history) require(entries < 4096, "RUN_HISTORY_LIMIT");
         require(++entries <= 65536 &&
             !(GetFileAttributesW(entry.path().c_str()) & FILE_ATTRIBUTE_REPARSE_POINT),
             "BATCH_STORAGE_INVENTORY_INVALID");
@@ -1043,6 +1044,10 @@ void Application::require_storage_space() const {
     // Round ceiling: diagnostics (176 * 8 MiB), recent images (128 MiB),
     // logs/timing/events (144 MiB), plus 256 MiB terminal/input reserve.
     require(available >= 2ULL * 1024 * 1024 * 1024, "RUN_STORAGE_SPACE_LOW");
+    // Include orphaned and protected runs across process restarts. Never evict
+    // unknown results to admit another run. One active round has its own reserve.
+    require(storage_tree_bytes(paths_.data_root / "runs", nullptr, true) < 1024ULL * 1024 * 1024,
+        "RUN_HISTORY_LIMIT");
 }
 void Application::require_preparation_ready() const {
     PublicationMaintenance::require_no_pending(paths_.data_root);
@@ -1961,6 +1966,8 @@ void Application::watch_task_session(const J &request, const J &stored, J source
           std::uint64_t completed = 0;
           std::uint64_t batch_bytes = 0, request_run_bytes = 0, budget_bytes = 0;
           constexpr std::uintmax_t batch_limit = 16ULL * 1024 * 1024 * 1024;
+          std::shared_ptr<storage::RunStore> prior_cycle;
+          std::uint64_t prior_bytes{};
           const auto session_request_id = request_id;
           while (!stop.stop_requested() && !stopping_ && !cancel_operation_) {
             while (!stop.stop_requested() && !stopping_ && !cancel_operation_) {
@@ -1978,8 +1985,12 @@ void Application::watch_task_session(const J &request, const J &stored, J source
             const auto snapshot = coordinator_->request_snapshot(request_id);
             require(snapshot && snapshot->quiescent && snapshot->result_saved &&
                 snapshot->storage_error.empty(), "HANDOFF_SOURCE_NOT_COMMITTED");
-            // Account retained run facts and resource references, not just one
-            // file's limit. Never delete history to make a new round admissible.
+            // Both workers have joined, the successor owns the publication,
+            // and the previous success is already durable in the root receipt.
+            if (prior_cycle) {
+                if (prior_cycle->retire_recorded_cycle()) request_run_bytes -= prior_bytes;
+                prior_cycle.reset();
+            }
             const auto published = games::tasks::ExecutionPublication(paths_.data_root).destination();
             auto publication = platform::BundleLease::open_publication(published);
             const auto run_bytes = storage_tree_bytes(coordinator_->run_directory());
@@ -2020,6 +2031,12 @@ void Application::watch_task_session(const J &request, const J &stored, J source
                         complete_cycle_details(snapshot->details_complete, snapshot->secondary_errors) &&
                         games::tasks::task_cycle_settled(task, source_values, snapshot->completed_business_units, business),
                         "REPEAT_CYCLE_NOT_CLEAN");
+                    const auto finished = coordinator_->read_view();
+                    require(request_id == repeat_request_id(session_request_id, completed + 1) &&
+                        finished.worker_joined && finished.store && finished.request_id == request_id &&
+                        finished.snapshot.run_id == snapshot->run_id, "REPEAT_SOURCE_CHANGED");
+                    submission_store_->record_cycle(session_request_id, completed + 1, finished.instance_id,
+                        snapshot->run_id, request_id);
                     ++completed;
                     bool batch_complete=false;
                     {
@@ -2061,6 +2078,8 @@ void Application::watch_task_session(const J &request, const J &stored, J source
                         repeat_status_["state"] = "starting";
                     }
                     prepare_task(next_request, stored, backend, source_values, nullptr, std::nullopt, request_run_bytes);
+                    prior_cycle = finished.store;
+                    prior_bytes = run_bytes;
                     {
                         std::lock_guard lock(mutex_);
                         repeat_status_["state"] = "running";

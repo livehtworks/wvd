@@ -244,6 +244,7 @@ contracts::RunSnapshot NativeRunCoordinator::start(
         require(!active_, "NATIVE_RUN_ACTIVE_OR_CLEANUP_PENDING");
     }
     join_worker();
+    if (store_) store_->retire_diagnostics();
     auto lease = std::make_unique<platform::DeviceLease>(definition.policy.device_id);
     const auto id = next_run_id.fetch_add(1);
     const nlohmann::json frozen{{"engine_kind", "wvd_native"},

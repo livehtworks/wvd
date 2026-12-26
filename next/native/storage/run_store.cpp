@@ -375,17 +375,22 @@ RunStore::RunStore(const std::filesystem::path &root, const std::string &instanc
     recent_directory_ = root.parent_path() / "recent-frames";
     if (!std::filesystem::create_directory(directory_))
         throw std::runtime_error("RUN_DIRECTORY_EXISTS");
-    platform::atomic_write(
-        directory_ / "run.json",
-        J{{"schema", 1}, {"instance", instance}, {"run_id", run}, {"definition", definition},
+    {
+        DiagnosticDirectories held;
+        held.ancestors(parent);
+        const auto info = held.hold(directory_);
+        run_volume_ = info.dwVolumeSerialNumber;
+        run_directory_id_ = file_identity(info);
+    }
+    const auto frozen = J{{"schema", 1}, {"instance", instance}, {"run_id", run}, {"definition", definition},
           {"logging", logging_.json()},
           {"diagnostic_policy", {{"schema", 1}, {"reward_limit", limits.rewards},
               {"failure_limit", limits.failures}, {"frame_bytes_limit", limits.frame_bytes},
               {"critical_failure_limit", limits.critical_failures},
               {"reserved_bytes_limit", std::uint64_t(limits.rewards + limits.failures + limits.critical_failures) * limits.frame_bytes},
-              {"default_interval_seconds", 60}, {"pause_interval_seconds", 120}}}}.dump(
-            2),
-        false);
+              {"default_interval_seconds", 60}, {"pause_interval_seconds", 120}}}}.dump(2);
+    definition_hash_ = platform::bytes_sha256({reinterpret_cast<const std::uint8_t *>(frozen.data()), frozen.size()});
+    platform::atomic_write(directory_ / "run.json", frozen, false);
     revalidate_recent_frames();
     recent_worker_ = std::jthread([this] { recent_loop(); });
 }
@@ -896,12 +901,136 @@ void RunStore::save_terminal(const contracts::RunSnapshot &snapshot,
     }
     document["diagnostics"] = diagnostic_summary(true);
     document["result_saved"] = true;
-    document["events"] = events;
+    // Live polling keeps the full journal. Do not duplicate it or the terminal
+    // snapshot in every durable receipt. Preserve the sequence and failure tail.
+    const bool clean = snapshot.state == contracts::RunState::Completed &&
+        snapshot.unresolved_inputs.empty() && snapshot.secondary_errors.empty();
+    J tail = J::array();
+    if (events.contains("events")) {
+        const auto &rows = events.at("events");
+        const auto end = rows.size() - (!rows.empty() && rows.back().value("type", "") == "run.terminal" ? 1 : 0);
+        if (!clean)
+            for (auto i = end > 5 ? end - 5 : 0; i < end; ++i) tail.push_back(rows.at(i));
+    }
+    document["events"] = {{"last_seq", events.value("last_seq", std::uint64_t{})},
+                          {"resync_required", true}, {"events", std::move(tail)}};
+    document["diagnostics"]["detail_lifetime"] = "current_run";
+    if (clean && snapshot.quiescent && snapshot.details_complete && snapshot.storage_error.empty()) {
+        for (auto &entry : document["diagnostics"]["entries"])
+            if (entry.value("status", "") == "saved") entry["status"] = "temporary";
+    }
+    clean_terminal_ = clean && snapshot.quiescent && snapshot.details_complete && snapshot.storage_error.empty();
     document["root_terminal"] = {{"generation", session.terminal.generation},
                                  {"source_path", session.terminal.source_path}};
-    platform::atomic_write(directory_ / "result.json", document.dump(2), false);
+    const auto body = document.dump();
+    result_hash_ = platform::bytes_sha256({reinterpret_cast<const std::uint8_t *>(body.data()), body.size()});
+    platform::atomic_write(directory_ / "result.json", body, false);
     saved_ = true;
 }
+// Only this store's own completed worker can surrender its temporary streams.
+// Never walk older runs or rewrite a receipt (handoff and admission hash it).
+void RunStore::retire_diagnostics() {
+    std::lock_guard lock(diagnostic_mutex_);
+    if (retired_ || !saved_) return;
+    DiagnosticDirectories held;
+    held.ancestors(directory_.parent_path());
+    const auto info = held.hold(directory_);
+    diagnostic_require(info.dwVolumeSerialNumber == run_volume_ &&
+        file_identity(info) == run_directory_id_, "RUN_DIRECTORY_CHANGED");
+    auto expire = [&](const std::filesystem::path &path, std::uint64_t bytes) {
+        const auto handle = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+            nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (handle == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_NOT_FOUND) return;
+        diagnostic_require(handle != INVALID_HANDLE_VALUE, "RUN_DETAIL_LOCKED");
+        RecentFile file{path, {}, false};
+        const bool valid = GetFileInformationByHandle(handle, &file.identity) &&
+            (!bytes || file_bytes(file.identity) == bytes) && file.identity.nNumberOfLinks == 1 &&
+            !(file.identity.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
+        CloseHandle(handle);
+        diagnostic_require(valid, "RUN_DETAIL_CHANGED");
+        remove_recent_file(file);
+    };
+    for (auto *stream : {&event_stream_, &timing_stream_, &log_stream_})
+        if (stream->is_open()) stream->close();
+    if (event_bytes_) expire(directory_ / "execution-events.jsonl", event_bytes_);
+    if (timing_bytes_) expire(directory_ / "action-timing.jsonl", timing_bytes_);
+    if (log_bytes_) expire(directory_ / "diagnostics.jsonl", log_bytes_);
+    if (memory_logging_enabled()) {
+        expire(directory_ / "memory-lifecycle.json", 0);
+        expire(directory_ / "recognition-memory.log", 0);
+    }
+    if (clean_terminal_ && diagnostic_directory_created_) {
+        const auto folder = directory_ / "diagnostics";
+        const auto dir = held.hold(folder);
+        diagnostic_require(dir.dwVolumeSerialNumber == diagnostic_volume_ &&
+            file_identity(dir) == diagnostic_directory_id_, "DIAGNOSTIC_DIRECTORY_CHANGED");
+        for (const auto &entry : diagnostic_entries_) {
+            if (entry.value("status", "") != "saved") continue;
+            const auto path = folder / (std::to_string(entry.at("id").get<std::uint64_t>()) + ".png");
+            if (!std::filesystem::exists(path)) continue;
+            diagnostic_require(platform::file_sha256(path) == entry.at("sha256").get<std::string>(), "DIAGNOSTIC_HASH_MISMATCH");
+            expire(path, entry.at("bytes").get<std::uint64_t>());
+        }
+    }
+    retired_ = true;
+}
+// Only called for a superseded repeat in this process. Never discover candidates
+// by scanning disk. Validate both files before disposing either one.
+bool RunStore::retire_recorded_cycle() {
+    std::lock_guard lock(diagnostic_mutex_);
+    if (!saved_ || !clean_terminal_ || !retired_) return false;
+    DiagnosticDirectories parents;
+    parents.ancestors(directory_.parent_path());
+    struct Owned {
+        HANDLE handle{INVALID_HANDLE_VALUE};
+        ~Owned() { if (handle != INVALID_HANDLE_VALUE) CloseHandle(handle); }
+        BY_HANDLE_FILE_INFORMATION open(const std::filesystem::path &path, bool directory) {
+            handle = CreateFileW(platform::extended_path(path).c_str(), DELETE | GENERIC_READ,
+                FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT |
+                (directory ? FILE_FLAG_BACKUP_SEMANTICS : 0), nullptr);
+            BY_HANDLE_FILE_INFORMATION info{};
+            diagnostic_require(handle != INVALID_HANDLE_VALUE && GetFileInformationByHandle(handle, &info) &&
+                !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+                bool(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == directory &&
+                (directory || (info.nNumberOfLinks == 1 && GetFileType(handle) == FILE_TYPE_DISK)),
+                "RUN_RETIRE_IDENTITY_CHANGED");
+            return info;
+        }
+        void dispose() {
+            FILE_DISPOSITION_INFO disposition{TRUE};
+            diagnostic_require(SetFileInformationByHandle(handle, FileDispositionInfo,
+                &disposition, sizeof(disposition)), "RUN_RETIRE_FAILED");
+            CloseHandle(handle);
+            handle = INVALID_HANDLE_VALUE;
+        }
+    } root, definition, result, images;
+    const auto info = root.open(directory_, true);
+    diagnostic_require(info.dwVolumeSerialNumber == run_volume_ && file_identity(info) == run_directory_id_,
+        "RUN_DIRECTORY_CHANGED");
+    for (const auto &entry : std::filesystem::directory_iterator(directory_)) {
+        const auto name = entry.path().filename();
+        if (name == "run.json" || name == "result.json") continue;
+        if (name != "diagnostics" || !diagnostic_directory_created_) return false;
+        const auto dir = images.open(entry.path(), true);
+        diagnostic_require(dir.dwVolumeSerialNumber == diagnostic_volume_ &&
+            file_identity(dir) == diagnostic_directory_id_, "DIAGNOSTIC_DIRECTORY_CHANGED");
+        if (!std::filesystem::is_empty(entry.path())) return false;
+    }
+    const auto verify = [&](Owned &file, const wchar_t *name, const std::string &hash) {
+        const auto bytes = file_bytes(file.open(directory_ / name, false));
+        diagnostic_require(bytes <= 16ULL * 1024 * 1024 && platform::handle_sha256(file.handle, bytes) == hash,
+            "RUN_RETIRE_CONTENT_CHANGED");
+    };
+    verify(definition, L"run.json", definition_hash_);
+    verify(result, L"result.json", result_hash_);
+    if (images.handle != INVALID_HANDLE_VALUE) images.dispose();
+    definition.dispose();
+    result.dispose();
+    root.dispose();
+    return true;
+}
+
+
 J RunStore::read_summary(const std::filesystem::path &directory) {
     DiagnosticDirectories held;
     held.ancestors(directory);

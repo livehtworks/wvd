@@ -67,6 +67,8 @@ class RunStore {
                  std::make_shared<contracts::SteadyClock>(), DiagnosticLimits limits = {},
              LoggingPolicy logging = {});
     ~RunStore();
+    void retire_diagnostics();
+    bool retire_recorded_cycle();
     nlohmann::json save_diagnostic(const contracts::FrameEnvelope *frame,
                                   const DiagnosticRequest &request,
                                   const contracts::DiagnosticPixels *pixels = nullptr);
@@ -102,7 +104,10 @@ class RunStore {
     std::filesystem::path directory_;
     std::filesystem::path recent_directory_;
     contracts::MonotonicClock::TimePoint recent_last_{};
-    bool saved_{};
+    bool saved_{}, retired_{}, clean_terminal_{};
+    std::string definition_hash_, result_hash_;
+    unsigned long run_volume_{};
+    std::uint64_t run_directory_id_{};
     const std::string instance_;
     const std::uint64_t run_;
     const nlohmann::json definition_;
