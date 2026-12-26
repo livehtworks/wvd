@@ -109,11 +109,15 @@ function Read-TraceJson {
     } finally {$file.Dispose()}
 }
 function Get-WvdToolEnvironment {
+    param([string]$ScratchTemp)
     $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..')).TrimEnd('\','/')
     $config=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'tool-paths.json') -Raw -Encoding utf8 | ConvertFrom-Json
     $environment=@{}
     foreach($entry in $config.PSObject.Properties) {
         $path=[IO.Path]::GetFullPath((Join-Path $root ([string]$entry.Value)))
+        if ($ScratchTemp -and $entry.Name -in 'TEMP','TMP','TMPDIR') {
+            $path=[IO.Path]::GetFullPath($ScratchTemp)
+        }
         if(-not $path.StartsWith($root+[IO.Path]::DirectorySeparatorChar+'.local'+[IO.Path]::DirectorySeparatorChar,'OrdinalIgnoreCase')) {
             throw 'TOOL_STATE_PATH_OUTSIDE_PRIVATE_ROOT'
         }
@@ -132,7 +136,7 @@ function Invoke-TraceTool {
     param([string]$Executable, [string[]]$Arguments, [string]$Log,
           [int]$TimeoutSeconds = 20, [string]$OutputRoot, [long]$OutputLimit = 128MB,
           [DateTime]$DeadlineUtc=[DateTime]::MaxValue, [scriptblock]$Cancelled,
-          [long]$MaxPrivateBytes=0, [double]$MaxSystemCommitRatio=0, [switch]$RecordOnly)
+          [long]$MaxPrivateBytes=0, [double]$MaxSystemCommitRatio=0, [switch]$RecordOnly, [string]$ScratchTemp)
     if ([DateTime]::UtcNow -ge $DeadlineUtc) { throw 'TRACE_TOOL_DEADLINE_ALREADY_EXPIRED' }
     if ($Cancelled -and (& $Cancelled)) { throw 'TRACE_TOOL_CANCELLED_BEFORE_START' }
     if ($MaxSystemCommitRatio -gt 0) {
@@ -147,7 +151,7 @@ function Invoke-TraceTool {
         Add-Type -Path @((Join-Path $PSScriptRoot 'owned_trace_process.cs'),(Join-Path $PSScriptRoot 'bounded_trace_output.cs'))
     }
     try {
-        $process = [WvdTraceProcess]::Start($Executable,$Arguments,(Get-WvdToolEnvironment))
+        $process = [WvdTraceProcess]::Start($Executable,$Arguments,(Get-WvdToolEnvironment -ScratchTemp $ScratchTemp))
         $started = $true
         $pump = [WvdTraceOutput]::new($process, $Log, [Math]::Min($OutputLimit,128MB))
         $watch=[Diagnostics.Stopwatch]::StartNew()

@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from build import ROOT, cmake_path, run
+from build import ROOT, build_test_targets, run
 from package_functional import source_identity
 
 ARTIFACT_TRASH_ROOT = Path(ROOT.anchor) / "trash/wvd-contract-artifacts"
@@ -340,7 +340,6 @@ def execute(modules, output):
     while not os.path.lexists(ancestor):
         ancestor = ancestor.parent
     checked_artifact_path(ancestor)
-    output.mkdir(parents=True)
     frozen = source_identity()
     cases = [(module, target, args) for module in CASES if module in modules for target, args in CASES[module]]
     targets = sorted({target for _, target, _ in cases})
@@ -350,10 +349,22 @@ def execute(modules, output):
             target in {"test_native_recognition", "test_native_ocr"} and
             "foreach(TEST_TARGET IN ITEMS test_native_recognition test_native_ocr)" in definitions):
             raise RuntimeError("CONTRACT_TARGET_NOT_REGISTERED:" + target)
+    output.mkdir(parents=True)
+    identity = checked_artifact_path(output)
+    from resource_generation import retire_output
+
+    def close_output(primary=None):
+        try:
+            retire_output(output, [identity["device"], identity["file_id"]])
+        except Exception as cleanup:
+            if primary is None:
+                raise
+            raise RuntimeError(f"{primary}; CONTRACT_ARTIFACT_CLEANUP_FAILED:{cleanup}") from primary
+
     if targets:
         try:
             build_targets = ["audit_correctness_targets"] if {"app","runtime","devices","recognition"} <= modules else targets
-            run("contract-build", [cmake_path(), "--build", "--preset", "windows-release", "--target", *build_targets])
+            build_test_targets(output, build_targets)
         except Exception as error:
             failed_receipt = {"source": frozen, "binaries": {},
                 "modules": sorted(modules), "passed": [], "complete": False, "build_error": str(error),
@@ -365,9 +376,11 @@ def execute(modules, output):
             except Exception as receipt_error:
                 print("CONTRACT_BUILD_RECEIPT_WRITE_FAILED:" + str(receipt_error) +
                       "; original_build_error=" + str(error), file=sys.stderr)
+            else:
+                close_output(error)
             raise
     def binary_hash(target):
-        directory = ROOT / ("build/Release" if target in {"automationd","test_head_response"} else "build/native/Release")
+        directory = output / ("build/Release" if target in {"automationd","test_head_response"} else "build/native/Release")
         with (directory / (target + ".exe")).open("rb") as source:
             return hashlib.file_digest(source, "sha256").hexdigest()
     identity_targets = targets + (["automationd", "test_head_response"] if targets and
@@ -375,7 +388,7 @@ def execute(modules, output):
     receipt = {"source": frozen, "binaries": {}, "modules": sorted(modules), "passed": [],
                "data_root": str(output), "device_actions": False, "complete": False,
                "artifact_owner": {"id": str(uuid.uuid4()), "pid": os.getpid(), "output": str(output),
-                                  "directory_identity": checked_artifact_path(output)},
+                                  "directory_identity": identity},
                "artifact_budget": {"boundary_max_files": 65536, "boundary_max_bytes": 65536 * 1024},
                "owned_artifacts": [{"case": "--submission-history", "path": str(output /
                    "submission-history/boundaries/real-constant"), "disposition": "same-volume-trash-after-case-pass"}],
@@ -383,7 +396,7 @@ def execute(modules, output):
                    *[item for module in sorted(modules) for item in ("--module", module)],
                    "--output", "<new-root-under-next/.local>"], "fresh_output_required": True}}
     def proof(label, command, cwd=ROOT, timeout_seconds=120):
-        run("contract-" + label, command, cwd, timeout_seconds)
+        run("contract-" + label, command, cwd, timeout_seconds, scratch=output)
         receipt["passed"].append(["tool-or-web", label])
     # Establish this run's owner and exact artifact scope before creating fixtures.
     atomic_artifact_json(output / "receipt.json", receipt)
@@ -402,15 +415,15 @@ def execute(modules, output):
             preparation_pack = output / "preparation-fixture-pack"
             shutil.copytree(pack, preparation_pack)
             materialize_preparation_models(preparation_pack)
-        for module, target, args in cases:
+        for index, (module, target, args) in enumerate(cases):
             flag = str(args[0]) if args and str(args[0]).startswith("--") else "base"
             case_pack = preparation_pack if flag == "--preparation-ownership" else pack
             # The true persisted 65,536-row boundary includes NTFS creation and
             # two bounded startup scans; keep it in the official app contract.
             case_timeout = 600 if flag in ("--submission-history", "--preparation-ownership") else 120
-            run("contract-" + target + "-" + flag.lstrip("-"),
-                [ROOT / "build/native/Release" / (target + ".exe"),
-                 *[str(arg).replace("{output}", str(output)).replace("{pack}", str(case_pack)) for arg in args]], timeout_seconds=case_timeout)
+            run(f"contract-{index}-" + target + "-" + flag.lstrip("-"),
+                [output / "build/native/Release" / (target + ".exe"),
+                 *[str(arg).replace("{output}", str(output)).replace("{pack}", str(case_pack)) for arg in args]], timeout_seconds=case_timeout, scratch=output)
             receipt["passed"].append([module, target, flag])
         if "tools" in modules:
             proof("tools", [sys.executable, "-m", "unittest", "discover", "-s", "tests",
@@ -426,12 +439,14 @@ def execute(modules, output):
                     "-OutputRoot" if script == "verify_bounded_trace_input.ps1" else "-EvidenceRoot",
                     output / script.removesuffix(".ps1")],
                     timeout_seconds=120)
+            dotnet = output / "dotnet"
+            paths = [f"-p:BaseIntermediateOutputPath={dotnet / 'obj'}/", f"-p:BaseOutputPath={dotnet / 'bin'}/"]
             proof("heap-restore", ["dotnet", "restore", ROOT / "tools/heap_analyzer/HeapAnalyzer.csproj",
                 "--locked-mode", "--source", "https://api.nuget.org/v3/index.json",
-                "--packages", ROOT / ".local/cache/nuget"], timeout_seconds=120)
+                "--packages", ROOT / ".local/cache/nuget", *paths], timeout_seconds=120)
             proof("heap-build", ["dotnet", "build", ROOT / "tools/heap_analyzer/HeapAnalyzer.csproj",
-                "-c", "Release", "--no-restore"], timeout_seconds=120)
-            heap_root = ROOT / "build/dotnet/bin/HeapAnalyzer/Release/net8.0"
+                "-c", "Release", "--no-restore", *paths], timeout_seconds=120)
+            heap_root = dotnet / "bin/Release/net8.0"
             heap_identity = {}
             for name in ("HeapAnalyzer.exe", "HeapAnalyzer.dll", "HeapAnalyzer.deps.json", "HeapAnalyzer.runtimeconfig.json"):
                 with (heap_root / name).open("rb") as source:
@@ -444,7 +459,7 @@ def execute(modules, output):
                     if hashlib.file_digest(source, "sha256").hexdigest() != expected:
                         raise RuntimeError("CONTRACT_TOOL_BINARY_CHANGED:" + name)
         if "web" in modules:
-            proof("web", [shutil.which("npm.cmd") or "npm.cmd", "run", "build"], ROOT / "web", 120)
+            proof("web", [shutil.which("npm.cmd") or "npm.cmd", "run", "build", "--", "--outDir", output / "web"], ROOT / "web", 120)
         if source_identity()["product_inputs_sha256"] != frozen["product_inputs_sha256"]:
             raise RuntimeError("CONTRACT_SOURCE_CHANGED_DURING_VALIDATION")
         if binaries != {target: binary_hash(target) for target in identity_targets}:
@@ -476,6 +491,11 @@ def execute(modules, output):
         cleanup_failed = cleanup_failed or receipt.get("artifact_receipt_errors")
         if cleanup_failed and "validation_error" not in receipt:
             raise RuntimeError("CONTRACT_ARTIFACT_CLEANUP_FAILED:" + str(cleanup_failed))
+        # A failed assertion is reported to the caller. Only a storage or
+        # ownership conflict prevents this disposable tree from leaving.
+        if not cleanup_failed:
+            close_output(sys.exception())
+    print(f"Verified {len(receipt['passed'])} cases: {', '.join(sorted(modules))}")
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

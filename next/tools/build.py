@@ -10,7 +10,7 @@ import base64
 import argparse
 import time
 from dependency_tree import manifest_digest, tree_identity
-from datetime import datetime, timezone
+import tempfile
 import package_functional
 from tool_environment import tool_environment
 
@@ -34,11 +34,37 @@ def cmake_path():
     raise RuntimeError("已安装的 VS 2022 中没有 CMake 组件")
 
 
-def run(name, command, cwd=ROOT, timeout_seconds=1200):
+def run(name, command, cwd=ROOT, timeout_seconds=1200, *, scratch=None):
+    from resource_generation import _identity, retire_output
+    from tool_environment import checked_directory
+    environment = tool_environment(ROOT)
+    if scratch is None:
+        folder = Path(tempfile.mkdtemp(prefix="wvd-build-", dir=checked_directory(ROOT, ".local/logs")))
+    else:
+        folder = checked_directory(ROOT, Path(scratch).relative_to(ROOT) / "logs")
+    owner = _identity(folder)
+    log = folder / (name + ".log")
+    temp = folder / "tmp"
+    temp.mkdir(exist_ok=True)
+    _identity(temp)
+    environment.update(TMP=str(temp), TEMP=str(temp), TMPDIR=str(temp))
+    try:
+        _run_logged(name, command, cwd, timeout_seconds, log, environment)
+    except BaseException as exc:
+        if scratch is None:
+            try:
+                retire_output(folder, owner)
+            except Exception as cleanup:
+                raise RuntimeError(f"{exc}; command cleanup failed: {cleanup}") from exc
+        raise
+    if scratch is None:
+        retire_output(folder, owner)
+        return None
+    return log
+
+
+def _run_logged(name, command, cwd, timeout_seconds, log, environment):
     started = time.monotonic()
-    folder = ROOT / ".local/logs"
-    folder.mkdir(parents=True, exist_ok=True)
-    log = folder / (name + "-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f") + ".log")
     print(name, flush=True)
     pwsh = shutil.which("pwsh")
     if not pwsh:
@@ -56,19 +82,29 @@ def run(name, command, cwd=ROOT, timeout_seconds=1200):
     script = "$ErrorActionPreference='Stop'; Import-Module " + literal(ROOT / "tools/memory_trace_support.psm1") + "; "
     script += "$command=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + payload + "'))|ConvertFrom-Json; "
     script += "Invoke-TraceTool -Executable $command[0] -Arguments $command[1] -RecordOnly -Log " + literal(log)
+    script += " -ScratchTemp " + literal(environment["TEMP"])
     script += " -TimeoutSeconds " + str(int(timeout_seconds)) + " -OutputLimit 67108864"
     encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     result = subprocess.run([pwsh, "-NoProfile", "-EncodedCommand", encoded], cwd=cwd,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout_seconds + 15,
-                            env=tool_environment(ROOT))
+                            env=environment)
     if result.returncode:
         print(result.stdout.decode("utf-8", errors="replace")[-2000:])
         if log.exists():
             with log.open("rb") as output:
                 output.seek(max(0, log.stat().st_size - 4000))
                 print(output.read().decode("utf-8", errors="replace"))
-        raise RuntimeError(f"{name} 失败 (exit={result.returncode})，完整日志: {log}")
-    print(f"  OK {time.monotonic()-started:.1f}s: {log}", flush=True)
+        raise RuntimeError(f"{name} 失败 (exit={result.returncode})，日志名: {log.name}")
+    print(f"  OK {time.monotonic()-started:.1f}s", flush=True)
+
+
+def build_test_targets(scratch, targets):
+    """Configure a fresh test-only tree; never link into the release tree."""
+    cmake = cmake_path()
+    tree = scratch / "build"
+    run("contract-configure", [cmake, "--preset", "windows-x64", "-B", tree], scratch=scratch)
+    run("contract-build", [cmake, "--build", tree, "--config", "Release", "--target", *targets],
+        scratch=scratch)
 
 
 def install_web(npm):
@@ -88,7 +124,7 @@ def install_web(npm):
     stamp.write_text(installed_digest(), encoding="ascii")
 
 
-def build(candidate=None):
+def build():
     npm = shutil.which("npm.cmd")
     if npm is None:
         raise RuntimeError("找不到 npm")
@@ -116,6 +152,7 @@ def build(candidate=None):
             for file in model["files"].values())):
         run("native-dependencies", [sys.executable, str(ROOT / "tools/prepare_native.py")])
     package_functional.sync_authoring_resources()
+    package_functional.require_committed_inputs()
     install_web(npm)
     run("native-configure", [cmake, "--preset", "windows-x64"])
     package_functional.begin_build()
@@ -123,7 +160,7 @@ def build(candidate=None):
     run("native-build", [cmake, "--build", "--preset", "windows-release", "--target", "automationd"])
     package_functional.finish_build()
     started = time.monotonic()
-    print("candidate:", package_functional.package(candidate), flush=True)
+    print("candidate:", package_functional.package(), flush=True)
     print(f"package {time.monotonic()-started:.1f}s", flush=True)
     print("Maa-free Windows candidate ready; legacy wvd.exe/config/mod untouched.")
 
@@ -139,9 +176,8 @@ if __name__ == "__main__":
     try:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--heap-analyzer", action="store_true", help="Build only the offline heap analysis tool")
-        parser.add_argument("--candidate", help="New candidate directory name under next/dist")
         args = parser.parse_args()
-        build_heap_analyzer() if args.heap_analyzer else build(args.candidate)
+        build_heap_analyzer() if args.heap_analyzer else build()
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         print(str(error), file=sys.stderr)
         sys.exit(1)

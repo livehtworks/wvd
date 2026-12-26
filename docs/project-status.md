@@ -1,6 +1,6 @@
 # 项目当前事实
 
-现场核对日期为 2026-12-13。设计与操作说明见[项目入口](../README.md)，未结问题集中在本页。
+当前部署与工作树分别核对。设计与操作说明见[项目入口](../README.md)，未结问题集中在本页。
 
 ## 产品与交付
 
@@ -16,7 +16,7 @@
 - 独立目标 `giant-200-20261030-a81556d0ff4449fea1fd1294c2779065`：**24/200，剩 176，暂停**。账本 `next/.local/giant-200-20261030/goal-ledger.json`；最后停止半轮不计成功，与其它根目标不合并。
 - 行程 7 独立 100 次请求 `dh7-snow-100-aa9759ee8f33472fb93696fc4becc981` 在实例 `BC626221-1F2F-48C4-A589-0610D296CA5F` 的 run 4–13 成功 10 轮，run 14 超出整轮时限，未计入。实例 `BCD55146-E9BF-43AC-8EA1-E5BE82849EE3` 续段 run 1–4 成功 4 轮，根请求 `dh7-snow-remaining-27644c932de84c91ae6a999140b2b855`。续段 run 1 从迷宫现场开始，已实测两次停滞只补选一次，返程遇敌、治疗、回村住宿后结算 1 个业务单元，全程无重启。续跑基数为 14/100。工作台只显示当前请求。续段关联及回执哈希见 `next/.local/rpt13/timeout/continue-*.json`。
 - 实例 `FEE3AB23-3C2B-4532-BCF0-56BF5FB6F806` 的 run 1 因系统提交余量不足中断，未计成功。实例 `A2E04E5B-48AA-40A3-8165-FA1DCBDFA025` 两次核验新帧后，续段 `dh7-snow-remaining-bceb45702e094924a1d5ff019250c879` 的 run 1–6 已成功。run 7 的奖励继续输入已确认，未观察到宝箱流程结束，恢复游戏时 ADB 超时，终态 `NATIVE_RECOVERY_UNCONFIRMED`，计 0 轮。核实游戏已回城后从 run 8 启动剩余 80 轮，根请求 `dh7-snow-remaining-066dfcdce9ba4f05b8d58d09c66322e4`。run 8 在等待入本页面结果时由用户停止，保留一条未确认的导航回执，未计成功。该目标 20/100，剩 80 轮，已停止。
-- 新的繁中深雪行程 7 独立 50 轮根请求 `67e69486-70fb-4109-89cc-5b49b9bbd295`，实例 `C55544A9-A539-4F0B-8E39-36C95CF40F08`。run 1 已确认郊外选择、行程 7 入本、自动找箱、战斗、拆锁、奖励继续和治疗输入。进度按当前请求及保存的成功回执核对。此前启动被拒未创建运行，另两次入本前停止均已静止、无未决输入，计 0 轮。
+- 繁中深雪行程 7 独立 50 轮根请求 `67e69486-70fb-4109-89cc-5b49b9bbd295`，实例 `C55544A9-A539-4F0B-8E39-36C95CF40F08`。run 1–5 均已保存、静止且各完成一个业务单元。run 6 因 `OBSERVATION_RECOVERY_EXHAUSTED:ADB_TIMEOUT` 失败，业务单元为零，有两条输入未确认。保留原结果，先核设备现场和输入送达，不重放、不续计。
 
 ## 已交付与限制
 
@@ -24,17 +24,17 @@
 
 - 繁中深雪行程 7 `DH-7f-auto` 使用已保存的任务覆盖。实测回执 `runs/BC626221-1F2F-48C4-A589-0610D296CA5F/3/result.json` 已核对完整单轮，从城镇直达行程 7，结算 7 战、3 箱、1 次复起，确认无路后返村并完成旅店补给。无开图、无重启。独立无箱提示文字仍待实机命中。
 - 正式版限制倍速模板范围、调整 OCR 临时内存管理并分条匹配。故障尺寸工作空间估算约 43 MiB，159 MiB 提交余量模拟、转场等待不补发、原帧核验和拒绝条件已通过隔离验证。持续系统提交不足、实际分配失败或 MuMu 元数据查询超时仍可能中断批次。与其他高负载进程长时间共存待验证。
-- 本版打包 8.6 秒，服务切换 2.7 秒，均不含依赖核验及编译。部署回执和切换前配置快照在 `next/.local/rpt13/rework/deploy73/`，前一可用包保留在 `next/dist/wvd-next-snow-pressure/`。
+- 正式程序仍为上述安装。切换前的用户配置和启动信息见 `next/.local/rpt13/rework/deploy73/`。工作树的打包、测试收尾和部署交接改动只做隔离验证，未切换正式服务。
 
 - 新任务、工作流和续轮已统一到单个派生执行槽位；同 revision 复用，退出版本前核终态、未结副作用和租约。requests/runs 仍是原权威，旧 published 未因新修复自动清理。最小回执：`next/.local/retained-evidence/publication-lifecycle.json`。
 - 战斗攻击菜单缺失的停滞检测、选人网格、迟到奖励和同 owner Boot 接续已有修复；下方战斗证据只证明其明确范围，不证明全部故障或长期稳定性已解决。
 - 旧历史转换已停止：原生 journal 最后为 494 committed / 2 rolled_back，无 pending。恢复原件曾误置普通 trash 并已缺失，整体旧布局回滚不保证；存储生命周期 T0 仍 OPEN。具体差距见下方未结问题，不继续批量转换。
 - 线上 CI 保持停用，验证留在本地；旧发布工作流仍有手动入口，不执行。资料收尾规则见[执行注意项](execution-notes.md)。
 
-## 当前恢复材料
+## 诊断与复验
 
-- 正式符号 `next/.local/deployment-recovery/snow-pressure/automationd.pdb`，GUID `92997ab5-efb2-4e86-a59a-520d07dca97c`，Age 19。上一包 `next/dist/wvd-next-snow-stall/`，符号位于 `next/.local/deployment-recovery/snow-stall/`，Age 18。已核对的配置快照为 `next/.local/deployment-recovery/snow-search/pre-deploy.zip`。自动战斗和无路证据见 `next/.local/dh7-zh-261213/`。
-- 较早的回滚包 `next/dist/wvd-next-native/` 的 EXE SHA256 为 `8203a84e45c921d5f20630f87f5875f85f787aa56d7c96f68e44feba4a9c0753`。对应符号在 `next/.local/deployment-recovery/execution-publication/current-symbols/automationd.pdb`（同 GUID，Age 8），该恢复目录另有旧配置快照。保留 `next/dist/.wvd-next-native.transactions/previous-172152ed442943549bea59583029b8c5` 和原 49ad/284e 必要材料。
+- 当前正式 EXE 的配对符号在 `next/.local/deployment-recovery/automationd.pdb`，GUID `92997ab5-efb2-4e86-a59a-520d07dca97c`，Age 22。只用于当前程序定位，换版时退出。自动战斗与无路识别原帧见 `next/.local/dh7-zh-261213/`，菜单回放见[执行注意项](execution-notes.md)。
+- 本地不存历史安装包。旧构建曾用同一 HEAD 对应不同工作树。当前正式包的清单与符号核验通过。在内存中用 `67aef753` 的文件内容代入本次修改的路径，其余文件按工作区内容计算，未复现原产品输入摘要，具体差异未定位。重建取 Git 和锁定依赖，需重新验收，不承诺逐字节一致。
 
 ## 未结问题
 

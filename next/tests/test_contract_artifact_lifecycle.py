@@ -182,6 +182,31 @@ class ContractArtifactLifecycle(unittest.TestCase):
         self.assertEqual(json.loads(target.read_text(encoding="utf-8")), {"state": "prepared"})
         self.assertEqual(list(self.output.glob("*.tmp")), [])
 
+    def test_execute_success_moves_exclusive_root_and_leaves_sibling(self):
+        native = self.next / "native"
+        native.mkdir()
+        (native / "CMakeLists.txt").write_text("# no native targets")
+        sibling = self.output / "sentinel"
+        sibling.write_bytes(b"untouched")
+        output = self.next / ".local/verify"
+        (self.root / ".gitignore").write_text("next/.local/\n", encoding="utf-8")
+        subprocess.run(["git", "init", "--quiet"], cwd=self.root, check=True)
+        subprocess.run(["git", "add", "next/native"], cwd=self.root, check=True)
+        subprocess.run(["git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid",
+                        "commit", "--quiet", "-m", "fixture"], cwd=self.root, check=True)
+        with patch.object(package_functional, "ROOT", self.next):
+            run_contracts.execute(set(), output)
+        self.assertFalse(output.exists())
+        self.assertEqual(sibling.read_bytes(), b"untouched")
+        (native / "CMakeLists.txt").write_text("add_executable(test_native_flow source.cpp)")
+        with patch.object(package_functional, "ROOT", self.next), \
+             patch("build.cmake_path", return_value="cmake"), \
+             patch("build.run", side_effect=RuntimeError("compile failure")):
+            with self.assertRaisesRegex(RuntimeError, "compile failure"):
+                run_contracts.execute({"runtime"}, output)
+        self.assertFalse(output.exists())
+        self.assertEqual(sibling.read_bytes(), b"untouched")
+
     def test_execute_reports_cleanup_storage_failure(self):
         self.check_execute_cleanup_failure(change_source=False)
 
@@ -228,8 +253,8 @@ class ContractArtifactLifecycle(unittest.TestCase):
         def external_build_failure(*args, **kwargs):
             (output / "receipt.json").mkdir()
             raise RuntimeError("original-builderror")
-        with patch.object(run_contracts, "run", side_effect=external_build_failure), \
-             patch.object(run_contracts, "cmake_path", return_value="cmake"), \
+        with patch("build.run", side_effect=external_build_failure), \
+             patch("build.cmake_path", return_value="cmake"), \
              patch.object(package_functional, "ROOT", self.next), \
              patch.object(run_contracts, "source_identity", side_effect=actual_identity_with_external_input_change), \
              patch.object(run_contracts, "finish_contract_artifacts", side_effect=actual_finish_with_storage_fault):

@@ -15,7 +15,7 @@ OUTPUT = ROOT / "dist/wvd-next-native"
 OCR_MODELS = json.loads((ROOT / "resources/recognition/ocr-models.json").read_text(encoding="utf-8"))["models"]
 
 
-def _generate_authoring_resources(pack):
+def _generate_authoring_resources(pack, *, check_only=False):
     """同步两份作者JSON及语义配方实际引用的扩展素材，不扫描日志或用户mod。"""
     manifest_path = pack / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -31,6 +31,8 @@ def _generate_authoring_resources(pack):
         json.loads(content.decode("utf-8"))
         digest = hashlib.sha256(content).hexdigest()
         if target.read_bytes() != content:
+            if check_only:
+                return True
             target.write_bytes(content)
             changed = True
         row = members[relative]
@@ -64,6 +66,8 @@ def _generate_authoring_resources(pack):
         relative = "image/" + name.as_posix()
         digest = hashlib.sha256(content).hexdigest()
         if not target.is_file() or target.read_bytes() != content:
+            if check_only:
+                return True
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
             changed = True
@@ -76,6 +80,8 @@ def _generate_authoring_resources(pack):
             row["sha256"] = digest
             row["bytes"] = len(content)
             changed = True
+    if check_only:
+        return changed
     if changed:
         manifest["files"].sort(key=lambda row: row["path"])
         identity = {"files": manifest["files"], "aliases": manifest.get("aliases", {})}
@@ -105,6 +111,7 @@ def sync_authoring_resources():
     from resource_generation import _inventory
     extra = _inventory([ROOT / "resources/images", ROOT / "resources/authoring"])
     generate_transaction(ROOT / "packs/wvd", _generate_authoring_resources,
+                         needs_update=lambda path: _generate_authoring_resources(path, check_only=True),
                          seed_missing=seed_missing, additional_bytes=extra["logical_bytes"],
                          additional_entries=extra["entry_count"])
 
@@ -193,8 +200,18 @@ def checked_copy(source, target, expected=None):
 BUILD_RECEIPT = ROOT / ".local/build-input.json"
 
 
+def require_committed_inputs():
+    changed = subprocess.check_output(["git", "status", "--porcelain=v1", "-z", "--untracked-files=all",
+        "--", "next", ":(exclude)next/docs", ":(exclude)next/**/README.md", ":(exclude)next/**/AGENTS.md"],
+        cwd=ROOT.parent, timeout=20)
+    if changed:
+        raise RuntimeError("COMMIT_PRODUCT_INPUTS_BEFORE_PACKAGING:" +
+                           changed.split(b"\0", 1)[0].decode("utf-8", errors="replace"))
+
+
 def begin_build():
     """资源同步和 CMake 配置结束后冻结输入；不把打包时的 HEAD 当作构建来源。"""
+    require_committed_inputs()
     check_authoring_assets()
     from verify_build_dependencies import verify
     receipt = {"schema": 2, "state": "BUILDING", "source": source_identity(),
@@ -227,9 +244,12 @@ def finish_build():
 
 
 def verified_build():
+    require_committed_inputs()
     receipt = json.loads(BUILD_RECEIPT.read_text(encoding="utf-8"))
     if receipt.get("state") != "BUILT" or not same_product_inputs(receipt.get("source", {})):
         raise RuntimeError("BUILD_SOURCE_CHANGED_OR_NOT_COMPLETED")
+    subprocess.run(["git", "cat-file", "-e", receipt["source"]["source_commit"] + "^{commit}"],
+                   cwd=ROOT.parent, check=True, timeout=20)
     if receipt.get("artifacts") != build_artifacts():
         raise RuntimeError("BUILD_ARTIFACT_CHANGED")
     # Archives and headers are compiler inputs. The sealed binaries, web,
@@ -304,7 +324,7 @@ def stage(target):
     launcher = (
         "@echo off\r\nsetlocal\r\nchcp 65001 >nul\r\n"
         "set \"ROOT=%~dp0\"\r\n"
-        "powershell -NoProfile -ExecutionPolicy Bypass -File \"%ROOT%tools\\manage_service.ps1\" "
+        "pwsh -NoProfile -ExecutionPolicy Bypass -File \"%ROOT%tools\\manage_service.ps1\" "
         "-Action Start -CandidateRoot \"%ROOT%.\" -OpenBrowser\r\n"
         "if errorlevel 1 pause\r\n"
         "endlocal\r\n"
@@ -398,10 +418,10 @@ def validate_candidate(target, *, previous=False):
         if name in seen or members.get(name) != row["sha256"]:
             raise RuntimeError("CANDIDATE_PACK_MEMBER_MISMATCH:" + name)
         seen.add(name)
-    for folder in ("web", "pack"):
-        for path in (target / folder).rglob("*"):
-            if path.is_file() and path.relative_to(target).as_posix() not in members:
-                raise RuntimeError("CANDIDATE_UNRECORDED_MEMBER")
+    allowed = set(members) | {"DELIVERY_STATUS.json", "service-launch.json"}
+    for path in target.rglob("*"):
+        if path.is_file() and path.relative_to(target).as_posix() not in allowed:
+            raise RuntimeError("CANDIDATE_UNRECORDED_MEMBER")
 
 
 def _stage_required_bytes():
@@ -424,19 +444,36 @@ def _stage_required_bytes():
         (len(files) + inventory["entry_count"] + 8) * _allocation_unit(OUTPUT.parent) + TRANSACTION_MARGIN_BYTES
 
 
-def package(candidate=None):
-    from resource_generation import directory_transaction
-    target = OUTPUT
-    if candidate is not None:
-        import re
-        if not re.fullmatch(r"wvd-next-[a-z0-9-]{1,48}", candidate):
-            raise RuntimeError("CANDIDATE_NAME_INVALID")
-        target = OUTPUT.parent / candidate
-        if target.exists():
-            raise RuntimeError("CANDIDATE_ALREADY_EXISTS")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    return directory_transaction(target, stage, validate_candidate,
-        root=target.parent / ("." + target.name + ".transactions"), kind="candidate",
+def release_paths():
+    """A bound installation is never a packaging destination, even when offline."""
+    from resource_generation import _identity, _children
+    parent = OUTPUT.parent
+    _identity(parent)
+    installed, pending = [], []
+    for path in _children(parent):
+        if not (path.name.casefold().startswith("wvd-next-") or path == OUTPUT):
+            continue
+        _identity(path)
+        (installed if os.path.lexists(path / "service-launch.json") else pending).append(path)
+    if len(installed) > 1:
+        raise RuntimeError("MULTIPLE_BOUND_INSTALLATIONS")
+    live = installed[0] if installed else None
+    target = parent / "wvd-next-stage" if live == OUTPUT else OUTPUT
+    if pending and pending != [target]:
+        raise RuntimeError("UNEXPECTED_RELEASE_OUTPUT")
+    return live, target
+
+
+def package():
+    from resource_generation import directory_transaction, _mkdir_plain
+    _mkdir_plain(OUTPUT.parent)
+    _, target = release_paths()
+    def validate(path, *, previous):
+        if os.path.lexists(path / "service-launch.json") or release_paths()[1] != target:
+            raise RuntimeError("CANDIDATE_BINDING_CHANGED")
+        validate_candidate(path, previous=previous)
+    return directory_transaction(target, stage, validate,
+        root=OUTPUT.parent / ("." + OUTPUT.name + ".transactions"), kind="candidate",
         required_bytes=_stage_required_bytes, allow_initial=True)
 
 

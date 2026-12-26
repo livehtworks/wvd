@@ -15,7 +15,8 @@ import uuid
 
 NEXT = Path(__file__).resolve().parents[1]
 MANAGER = NEXT / "tools/manage_service.ps1"
-EVIDENCE = NEXT / ".local/t0-repair-261025"
+sys.path.insert(0, str(NEXT / "tools"))
+import resource_generation
 
 
 def write_candidate(target, executable=b"isolated executable bytes"):
@@ -125,10 +126,12 @@ class Fixture {
 class ServiceBindingContract(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.root = EVIDENCE / ("wp05-" + uuid.uuid4().hex); cls.root.mkdir(parents=True)
+        cls.root = NEXT / ".local/tmp" / ("wvd-binding-" + uuid.uuid4().hex)
+        cls.root.mkdir(parents=True)
+        cls.addClassCleanup(resource_generation.retire_output, cls.root, resource_generation._identity(cls.root))
         source = cls.root / "fixture.cs"; source.write_text(LAUNCHER_SOURCE, encoding="utf-8")
         compiler = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-        completed = subprocess.run([str(compiler), "/nologo", "/r:System.Web.Extensions.dll",
+        completed = subprocess.run([str(compiler), "/nologo", "/debug:pdbonly", "/r:System.Web.Extensions.dll",
             "/out:" + str(cls.root / "fixture.exe"), str(source)], capture_output=True, timeout=30)
         if completed.returncode:
             raise AssertionError(completed.stdout.decode(errors="replace") + completed.stderr.decode(errors="replace"))
@@ -182,7 +185,7 @@ class ServiceBindingContract(unittest.TestCase):
             sock.bind(("127.0.0.1", 0)); return sock.getsockname()[1]
 
     def command(self, data=None, port=None):
-        return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(MANAGER),
+        return ["pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(MANAGER),
                 "-Action", "Start", "-CandidateRoot", str(self.candidate),
                 "-DataRoot", str(data or self.case / "new-data"), "-Port", str(port or self.free_port()),
                 "-WaitSeconds", "5"]
@@ -192,6 +195,48 @@ class ServiceBindingContract(unittest.TestCase):
         result = subprocess.run(self.command(), capture_output=True, timeout=30)
         (self.case / "stdout.log").write_bytes(result.stdout); (self.case / "stderr.log").write_bytes(result.stderr)
         return result
+
+    def test_deploy_retires_only_verified_matching_install_after_success(self):
+        tools = self.case / "tools"
+        tools.mkdir()
+        (tools / "package_functional.py").touch()
+        self.candidate = self.case / "dist/wvd-next-native"
+        write_candidate(self.candidate, self.executable)
+        self.binding = self.candidate / "service-launch.json"
+        prior = self.candidate.parent / "wvd-next-stage"
+        write_candidate(prior, self.executable)
+        module = "memory_trace_support.psm1"
+        (tools / module).write_bytes((NEXT / "tools" / module).read_bytes())
+        pdb = self.case / ".local/deployment-recovery/automationd.pdb"
+        pdb.parent.mkdir(parents=True)
+        pdb.write_bytes((self.root / "fixture.pdb").read_bytes())
+        data, port = self.case / "isolated-data", self.free_port()
+        (prior / "service-launch.json").write_text(json.dumps({
+            "service": "automationd", "data_root": str(data), "port": port}))
+        command = self.command(data, port)
+        command[command.index("Start")] = "Deploy"
+        mode = self.candidate / "mode.txt"
+        mode.write_text("launcher_fail")
+        failure = subprocess.run(command, capture_output=True, timeout=30)
+        self.assertNotEqual(failure.returncode, 0)
+        self.assertIn(b"SERVICE_LAUNCH_FAILED", failure.stderr)
+        self.assertFalse(self.binding.exists())
+        self.assertEqual((prior / "automationd.exe").read_bytes(), self.executable)
+        self.assertTrue(pdb.exists())
+        extra = prior / "unowned"
+        extra.write_text("keep")
+        mode.write_text("ready")
+        rejected = subprocess.run(command, capture_output=True, timeout=30)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn(b"REPLACED_INSTALL_CHANGED", rejected.stderr)
+        self.assertEqual(extra.read_text(), "keep")
+        extra.rename(self.case / "unowned")
+        success = subprocess.run(command, capture_output=True, timeout=30)
+        self.assertEqual(success.returncode, 0, success.stderr.decode(errors="replace"))
+        self.assertTrue(self.binding.is_file())
+        self.assertFalse(prior.exists())
+        self.assertFalse(pdb.exists())
+        self.assertIn(b"RETIRED", success.stdout)
 
     def test_launcher_nonzero_preserves_previous_bytes(self):
         result = self.invoke("launcher_fail")
@@ -338,7 +383,7 @@ Commit-LaunchBinding $service
                 if time.monotonic() >= deadline: raise
                 time.sleep(.05)
         for operation in ("write", "flush", "rename"):
-            result = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(driver),
+            result = subprocess.run(["pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(driver),
                 str(MANAGER), str(self.candidate), str(data), str(port), operation], capture_output=True, timeout=15)
             (self.case / (operation + ".stderr.log")).write_bytes(result.stderr)
             self.assertNotEqual(result.returncode, 0)

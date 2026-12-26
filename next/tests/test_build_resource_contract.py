@@ -117,6 +117,13 @@ class BuildResourceContract(unittest.TestCase):
                 self.assertNotEqual(frozen["documentation_sha256"], package_functional.source_identity()["documentation_sha256"])
                 (root / "next/native/unit.cpp").write_text("int value=2;", encoding="utf-8")
                 self.assertFalse(package_functional.same_product_inputs(frozen))
+                with self.assertRaisesRegex(RuntimeError, "COMMIT_PRODUCT_INPUTS"):
+                    package_functional.require_committed_inputs()
+                git("add", ".")
+                with self.assertRaisesRegex(RuntimeError, "COMMIT_PRODUCT_INPUTS"):
+                    package_functional.require_committed_inputs()
+                git("commit", "-m", "verified product")
+                package_functional.require_committed_inputs()
 
     def test_build_command_has_owned_bounded_lifetime(self):
         with tempfile.TemporaryDirectory(prefix="wvd-build-owner-") as directory:
@@ -132,6 +139,9 @@ class BuildResourceContract(unittest.TestCase):
                     for name in ("memory_trace_support.psm1", "bounded_trace_output.cs", "owned_trace_process.cs", "tool-paths.json"):
                         (tools / name).write_bytes((source / name).read_bytes())
                     build.run("short-owned", [sys.executable, "-c", "print('owned')"], cwd=isolated, timeout_seconds=5)
+                    self.assertFalse(list((isolated / ".local/logs").iterdir()))
+                    scratch = isolated / ".local/current"
+                    scratch.mkdir()
                     # Exercise the real CreateProcess environment block and a
                     # real descendant, including Unicode; no mocked launcher.
                     probe = (
@@ -143,20 +153,24 @@ class BuildResourceContract(unittest.TestCase):
                         "subprocess.run([sys.executable,'-c',\"import os;print('descendant='+os.environ['TEMP'])\"],check=True)"
                     )
                     before = dict(os.environ)
-                    with patch.dict(os.environ, {"WVD_PATH_TEST_UNICODE": "路径-验证", "TEMP": "C:/wrong-temp",
-                                                 "TMP": "C:/wrong-temp", "npm_config_cache": "C:/wrong-cache"}):
+                    # patch.dict clears the process environment on exit. On Windows
+                    # this silently drops empty inherited Git configuration values.
+                    with patch.object(os, "environ", {**before, "WVD_PATH_TEST_UNICODE": "路径-验证",
+                            "TEMP": "C:/wrong-temp", "TMP": "C:/wrong-temp", "npm_config_cache": "C:/wrong-cache"}):
                         expected_parent = dict(os.environ)
-                        build.run("path-probe", [sys.executable, "-c", probe], cwd=isolated, timeout_seconds=10)
+                        result_path = build.run("path-probe", [sys.executable, "-c", probe], cwd=isolated,
+                                                timeout_seconds=10, scratch=scratch)
                         self.assertEqual(dict(os.environ), expected_parent)
                     self.assertEqual(dict(os.environ), before)
-                    log = next((isolated / ".local/logs").glob("path-probe-*.log")).read_text(encoding="utf-8")
+                    self.assertFalse(list((isolated / ".local/logs").iterdir()))
+                    log = result_path.read_text(encoding="utf-8")
                     result = next(json.loads(line) for line in log.splitlines() if line.startswith("{"))
-                    self.assertTrue(Path(result["temp"]).is_relative_to(isolated / ".local/tmp"))
+                    self.assertTrue(Path(result["temp"]).is_relative_to(scratch / "logs/tmp"))
                     self.assertTrue(Path(result["temp"]).is_file())
                     for key in ("symcache", "npm", "nuget"):
                         self.assertTrue(Path(result[key]).is_relative_to(isolated / ".local/cache"))
                     self.assertEqual(result["unicode"], "路径-验证")
-                    self.assertIn("descendant=" + str(isolated / ".local/tmp"), log)
+                    self.assertIn("descendant=" + str(scratch / "logs/tmp"), log)
                     with self.assertRaisesRegex(RuntimeError, "exit="):
                         build.run("expired-owned", [sys.executable, "-c", "import time;time.sleep(60)"],
                                   cwd=isolated, timeout_seconds=1)
@@ -285,6 +299,10 @@ class BuildResourceContract(unittest.TestCase):
                                  payloads["image/character_panel_zh_hant.png"])
                 validate_pack(pack)
                 saved_manifest = (pack / "manifest.json").read_bytes()
+                before = resource_generation._identity(pack)
+                with patch.object(resource_generation.shutil, "copytree", side_effect=AssertionError("extra copy")):
+                    package_functional.sync_authoring_resources()
+                self.assertEqual(resource_generation._identity(pack), before)
                 (pack / "image/character_panel_zh_hant.png").unlink()
                 (root / "resources/images/character_panel_zh_hant.png").write_bytes(b"changed source")
                 with self.assertRaisesRegex(RuntimeError, "RESOURCE_SOURCE_CHANGED"):
@@ -375,8 +393,10 @@ class DirectoryFailureContract(unittest.TestCase):
     """Faults use the real transaction and filesystem in explicitly disposable roots."""
 
     def setUp(self):
-        self.root = Path(__file__).resolve().parents[1] / ".local/t0-repair-261025" / ("wp04-" + uuid.uuid4().hex)
-        self.root.mkdir(parents=True)
+        parent = Path(__file__).resolve().parents[1] / ".local/tmp"
+        parent.mkdir(parents=True, exist_ok=True)
+        self.root = Path(tempfile.mkdtemp(dir=parent, prefix="wvd-transaction-"))
+        self.addCleanup(resource_generation.retire_output, self.root, resource_generation._identity(self.root))
         self.pack = self.root / "packs/wvd"
         self.pack.mkdir(parents=True)
         self.write(self.pack, b"o" * 1024)
@@ -460,8 +480,7 @@ class DirectoryFailureContract(unittest.TestCase):
     def test_journal_flush_and_replace_failures_block_retries_without_prepared(self):
         for operation in ("fsync", "replace"):
             if operation == "replace":
-                # A separate owned root avoids deliberately retained prior evidence.
-                self.root = self.root.parent / ("wp04-" + uuid.uuid4().hex)
+                self.root = self.root / "replace"
                 self.pack = self.root / "packs/wvd"; self.pack.mkdir(parents=True)
                 self.write(self.pack, b"o" * 1024)
                 self.before = self.snapshot()
@@ -498,7 +517,7 @@ class DirectoryFailureContract(unittest.TestCase):
                 generate_transaction(self.pack, lambda p: None)
         finally:
             for handle in held: kernel.CloseHandle(handle)
-        self.proof("Windows shared handle denied actual rmtree", primary=record["primary_error"],
+        self.proof("Windows shared handle denied disposal of owned preparation", primary=record["primary_error"],
                    cleanup=record["cleanup_error"], journal_retained=True)
 
     def test_legacy_journal_has_no_unproven_cleanup_authority(self):
@@ -550,8 +569,9 @@ class DirectoryFailureContract(unittest.TestCase):
             old_id = resource_generation._identity(output)
             self.assertEqual(package_functional.package(), output)
             previous = list(transaction_root.glob("previous-*"))
-            self.assertEqual(len(previous), 1)
-            self.assertEqual(resource_generation._identity(previous[0]), old_id)
+            self.assertEqual(previous, [])
+            self.assertNotEqual(resource_generation._identity(output), old_id)
+            package_functional.validate_candidate(output)
             self.assertFalse(list(transaction_root.glob("prepared-*")))
             self.assertFalse((transaction_root / "transaction.json").exists())
             before = (output / "automationd.exe").read_bytes()
@@ -561,7 +581,35 @@ class DirectoryFailureContract(unittest.TestCase):
             self.assertEqual((output / "automationd.exe").read_bytes(), b"tampered")
             (output / "automationd.exe").write_bytes(before)
         self.proof("package actual switch/validator, only costly stage replaced",
-                   retained_previous=1, orphan_prepared=0)
+                   retained_previous=0, orphan_prepared=0)
+
+    def test_release_refuses_unknown_or_multiple_bound_directories(self):
+        output = self.root / "dist/wvd-next-native"
+        output.mkdir(parents=True)
+        with patch.object(package_functional, "OUTPUT", output):
+            self.assertEqual(package_functional.release_paths(), (None, output))
+            (output / "service-launch.json").write_text("{}")
+            other = output.parent / "wvd-next-stage"
+            self.assertEqual(package_functional.release_paths(), (output, other))
+            rogue = output.parent / "wvd-next-extra"
+            rogue.mkdir()
+            with self.assertRaisesRegex(RuntimeError, "UNEXPECTED_RELEASE_OUTPUT"):
+                package_functional.package()
+            (rogue / "service-launch.json").write_text("{}")
+            with self.assertRaisesRegex(RuntimeError, "MULTIPLE_BOUND_INSTALLATIONS"):
+                package_functional.package()
+
+    def test_retirement_failure_is_retried_before_another_switch(self):
+        with patch.object(resource_generation, "retire_output", side_effect=PermissionError("busy")):
+            with self.assertRaisesRegex(PermissionError, "busy"):
+                generate_transaction(self.pack, lambda p: self.write(p, b"n" * 1024))
+            with self.assertRaisesRegex(PermissionError, "busy"):
+                generate_transaction(self.pack, lambda p: self.fail("must finish prior cleanup first"))
+        self.assertEqual(len(list(self.transaction_root.glob("previous-*"))), 1)
+        self.assertEqual((self.pack / "resource.json").read_bytes(), b"n" * 1024)
+        generate_transaction(self.pack, lambda p: self.write(p, b"x" * 1024))
+        self.assertFalse(list(self.transaction_root.glob("previous-*")))
+        self.assertFalse((self.transaction_root / "transaction.json").exists())
 
     def test_package_process_exit_after_each_durable_switch_recovers(self):
         from test_service_binding_contract import write_candidate
@@ -694,7 +742,7 @@ class DirectoryFailureContract(unittest.TestCase):
         self.assertFalse(list(self.transaction_root.glob("prepared-*")))
         self.proof("bounded source inventory rejects before copy", authority_preserved=True)
 
-    def test_retained_history_consumes_available_space_before_switch(self):
+    def test_repeated_replacement_has_no_history_and_low_space_still_blocks(self):
         initial = resource_generation._inventory([self.pack])["logical_bytes"]
         unit = resource_generation._allocation_unit(self.pack.parent)
         capacity = resource_generation.RUN_RESERVE_BYTES + 2 * resource_generation.TRANSACTION_MARGIN_BYTES + 11 * unit + initial * 5
@@ -704,19 +752,23 @@ class DirectoryFailureContract(unittest.TestCase):
             return type("Disk", (), {"free": capacity - occupied})()
         rejected = False
         with patch.object(resource_generation.shutil, "disk_usage", available):
-            for index in range(10):
+            for index in range(11):
+                if index == 10:
+                    capacity = 1
                 before = resource_generation._inventory([self.pack, *self.transaction_root.glob("previous-*")])
                 old = (self.pack / "resource.json").read_bytes()
                 try: generate_transaction(self.pack, lambda p: self.write(p, bytes([65 + index]) * 1024))
                 except RuntimeError as error:
+                    self.assertEqual(index, 10)
                     self.assertIn("SPACE_LOW", str(error)); rejected = True
                     self.assertEqual((self.pack / "resource.json").read_bytes(), old)
                     self.assertEqual(resource_generation._inventory([self.pack, *self.transaction_root.glob("previous-*")]), before)
                     break
         self.assertTrue(rejected)
-        self.assertGreater(len(list(self.transaction_root.glob("previous-*"))), 0)
+        self.assertFalse(list(self.transaction_root.glob("previous-*")))
+        self.assertEqual(old, b"J" * 1024)
         self.assertFalse(list(self.transaction_root.glob("prepared-*")))
-        self.proof("retained generations consume injected volume free-space budget", rejected_before_switch=True)
+        self.proof("ten replacements, then injected volume exhaustion", rejected_before_switch=True)
 
     @unittest.skipUnless(os.name == "nt", "Windows directory sharing refusal")
     def test_windows_directory_rename_permission_denial_preserves_current(self):

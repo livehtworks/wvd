@@ -3,21 +3,29 @@
 import subprocess
 import sys
 import argparse
+import tempfile
 from pathlib import Path
 
-from build import ROOT, cmake_path, run
+from build import ROOT, build_test_targets, run
+from resource_generation import _identity, retire_output
+from tool_environment import checked_directory
 
 
 def validate(selected):
-    cmake = cmake_path()
-    targets = [
-        "automationd", "test_native_flow", "test_native_devices", "capture_stall_helper",
-        "test_native_capture", "test_native_author",
-        "test_native_coordinator",
-        "test_native_application", "test_native_recognition", "test_native_ocr",
-    ]
-    native = ROOT / "build/native/Release"
-    product = ROOT / "dist/wvd-next-native"
+    parent = checked_directory(ROOT, ".local/tmp")
+    scratch = Path(tempfile.mkdtemp(prefix="wvd-native-", dir=parent))
+    owner = _identity(scratch)
+    try:
+        validate_cases(selected, scratch)
+    finally:
+        retire_output(scratch, owner)
+
+
+def validate_cases(selected, scratch):
+    native = scratch / "build/native/Release"
+    from package_functional import release_paths
+    live, pending = release_paths()
+    product = pending if pending.exists() or not live else live
     if not (product / "pack/manifest.json").is_file():
         raise RuntimeError("原生候选缺少封存资源，请先运行 tools/build.py")
     cases = [
@@ -38,9 +46,9 @@ def validate(selected):
     chosen = {Path(command[0]).stem for _, command in cases}
     if "test_native_capture" in chosen:
         chosen.add("capture_stall_helper")
-    run("native-acceptance-build", [cmake, "--build", "--preset", "windows-release", "--target", *sorted(chosen)])
+    build_test_targets(scratch, sorted(chosen))
     for name, command in cases:
-        run(name, [str(item) for item in command])
+        run(name, [str(item) for item in command], scratch=scratch)
     print("Native offline product acceptance finished; real device and game NOT_RUN.")
 
 

@@ -117,6 +117,11 @@ $bindingLock = $null
 $bindingDeadline = (Get-Date).AddSeconds($WaitSeconds)
 if ($Action -ne 'Stop' -or (Test-Path -LiteralPath $CandidateRoot)) { Assert-PlainDirectory $CandidateRoot }
 $bindingRoot = Join-Path (Split-Path -Parent $CandidateRoot) ('.' + (Split-Path -Leaf $CandidateRoot) + '.transactions')
+$parent = Split-Path -Parent $CandidateRoot
+$managed = (Split-Path -Leaf $parent) -eq 'dist' -and
+    (Split-Path -Leaf $CandidateRoot) -in 'wvd-next-native','wvd-next-stage' -and
+    (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $parent) 'tools/package_functional.py') -PathType Leaf)
+if ($managed) { $bindingRoot = Join-Path $parent '.wvd-next-native.transactions' }
 $null = New-Item -ItemType Directory -Force -Path $bindingRoot
 Assert-PlainDirectory $bindingRoot
 # Same stable writer lock as package_functional's directory transaction. The
@@ -258,6 +263,82 @@ function Stop-ServiceInstance($service) {
     Write-Host "STOPPED pid=$($service.pid) instance=$($service.instance_id)"
 }
 
+# Only a verified handoff in this checkout can retire a sibling install.
+function Get-ReplacedInstall {
+    if (!$managed -or $Action -eq 'Stop') { return }
+    $siblings = @(Get-ChildItem -LiteralPath $parent -Force -Directory -Filter 'wvd-next-*' |
+        Where-Object { $_.FullName -ine $CandidateRoot })
+    if (!$siblings.Count) { return }
+    if ($siblings.Count -ne 1) { throw 'UNEXPECTED_RELEASE_OUTPUT' }
+    $old = $siblings[0].FullName
+    Assert-PlainDirectory $old
+    $binding = Join-Path $old 'service-launch.json'
+    if (!(Test-Path -LiteralPath $binding) -and $bindingExisted) { return }
+    if ($Action -ne 'Deploy' -or $bindingExisted) { throw 'EXPLICIT_DEPLOY_REQUIRED' }
+    if ($DataRoot -ieq $parent) { throw 'REPLACED_INSTALL_OWNER_MISMATCH' }
+    Assert-PlainFile $binding
+    $previous = Get-Content -LiteralPath $binding -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($previous.service -ne 'automationd' -or [int]$previous.port -ne $Port -or
+        [IO.Path]::GetFullPath($previous.data_root).TrimEnd('\','/') -ine $DataRoot -or
+        $DataRoot.StartsWith($parent + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'REPLACED_INSTALL_OWNER_MISMATCH'
+    }
+    $trash = Join-Path ([IO.Path]::GetPathRoot($old)) 'trash'
+    Assert-PlainDirectory $trash
+    $trash = Join-Path $trash 'wvd'
+    $null = [IO.Directory]::CreateDirectory($trash)
+    Assert-PlainDirectory $trash
+    $marker = Join-Path $old 'DELIVERY_STATUS.json'
+    Assert-PlainFile $marker
+    $release = Get-Content -LiteralPath $marker -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($release.engine -ne 'wvd_native' -or $release.build_input.state -ne 'BUILT' -or
+        !$release.source_commit -or !$release.exe_sha256) { throw 'REPLACED_INSTALL_INVALID' }
+    $expected = @{'service-launch.json' = Get-CandidateHash $binding; 'DELIVERY_STATUS.json' = Get-CandidateHash $marker}
+    foreach ($row in $release.files) { $expected.Add($row.path, $row.sha256) }
+    if ($expected['automationd.exe'] -ne $release.exe_sha256) { throw 'REPLACED_INSTALL_INVALID' }
+    foreach ($item in Get-ChildItem -LiteralPath $old -Force -Recurse -ErrorAction Stop) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'REPLACED_INSTALL_LINK' }
+        if ($item.PSIsContainer) { continue }
+        $key = $item.FullName.Substring($old.Length + 1).Replace('\','/')
+        if ($expected[$key] -ne (Get-CandidateHash $item.FullName)) { throw "REPLACED_INSTALL_CHANGED: $key" }
+        $expected.Remove($key)
+    }
+    if ($expected.Count) { throw 'REPLACED_INSTALL_INCOMPLETE' }
+    return @{ path = $old; destination = Join-Path $trash ("wvd-" + [Guid]::NewGuid().ToString('N'))
+              marker = Get-CandidateHash $marker; binding = Get-CandidateHash $binding }
+}
+
+function Move-ReplacedInstall($prior) {
+    if (!$prior) { return }
+    Assert-PlainDirectory $prior.path
+    Assert-PlainDirectory (Split-Path -Parent $prior.destination)
+    if ((Get-CandidateHash (Join-Path $prior.path 'DELIVERY_STATUS.json')) -ne $prior.marker -or
+        (Get-CandidateHash (Join-Path $prior.path 'service-launch.json')) -ne $prior.binding -or
+        (Get-Process -Name automationd,wvd-capture-host -ErrorAction SilentlyContinue |
+            Where-Object { !$_.Path -or $_.Path.StartsWith($prior.path + '\', [StringComparison]::OrdinalIgnoreCase) })) {
+        throw 'REPLACED_INSTALL_BUSY_OR_CHANGED'
+    }
+    $checked = Get-ReplacedInstall
+    if (!$checked -or $checked.path -ine $prior.path -or $checked.marker -ne $prior.marker -or
+        $checked.binding -ne $prior.binding) { throw 'REPLACED_INSTALL_CHANGED' }
+    $project = Split-Path -Parent $parent
+    $symbols = Join-Path $project '.local/deployment-recovery/automationd.pdb'
+    if (Test-Path -LiteralPath $symbols) {
+        Assert-PlainDirectory (Split-Path -Parent $symbols)
+        Assert-PlainFile $symbols
+        Import-Module (Join-Path $project 'tools/memory_trace_support.psm1') -DisableNameChecking
+        Initialize-TraceInterop
+        $exe = [WvdTraceNative]::Index((Join-Path $prior.path 'automationd.exe'))
+        $pdb = [WvdTraceNative]::Index($symbols)
+        if ($exe.Guid -ne $pdb.Guid -or $exe.Age -ne $pdb.Age) {
+            throw 'REPLACED_INSTALL_SYMBOL_MISMATCH'
+        }
+        [IO.File]::Move($symbols, $prior.destination + '.pdb')
+    }
+    [IO.Directory]::Move($prior.path, $prior.destination)
+    Write-Host "RETIRED $($prior.path) -> $($prior.destination)"
+}
+
 # 串行化工具的启动/部署；锁由 OS 随进程释放，不依赖陈旧 PID 文件。
 $null = New-Item -ItemType Directory -Force -Path $DataRoot
 $lockPath = Join-Path $DataRoot 'service-manager.lock'
@@ -273,8 +354,12 @@ while (-not $lock) {
 $launchAttempted = $false
 $launchReceipt = $null
 try {
+    $prior = Get-ReplacedInstall
     $service = Read-Service
     if (-not $service) { $service = Wait-PreviousCleanup }
+    if ($prior -and $service -and $service.executable -ine (Join-Path $prior.path 'automationd.exe')) {
+        throw 'REPLACED_INSTALL_PROCESS_MISMATCH'
+    }
     if ($service) {
         $null = Assert-Owner $service
         if ($Action -eq 'Start' -and $service.state -ne 'stopping' -and
@@ -314,6 +399,7 @@ try {
             $null = Assert-Owner $service
             if ($service.pid -ne $process.Id) { throw 'SERVICE_START_IDENTITY_MISMATCH' }
             Commit-LaunchBinding $service
+            Move-ReplacedInstall $prior
             if ($OpenBrowser) { Start-Process $url }
             $service | ConvertTo-Json -Compress
             return

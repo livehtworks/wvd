@@ -163,12 +163,6 @@ def _writer(root):
         yield
 
 
-def _remove_owned(path, identity):
-    if path.exists():
-        _require_identity(path, identity)
-        shutil.rmtree(path)
-
-
 def _transaction_record(journal, current, root, kind):
     if journal.stat().st_size > MAX_JOURNAL_BYTES or journal.is_symlink():
         raise RuntimeError("DIRECTORY_TRANSACTION_JOURNAL_INVALID")
@@ -182,6 +176,24 @@ def _transaction_record(journal, current, root, kind):
         if Path(name).name != name or name != prefix + record.get("transaction", ""):
             raise RuntimeError("DIRECTORY_TRANSACTION_JOURNAL_PATH_INVALID")
     return record
+
+
+def retire_output(path, identity):
+    """Retire only a verified, superseded output on the same volume."""
+    _require_identity(path, identity)
+    trash = Path(path.anchor) / "trash"
+    if _identity(trash)[0] != identity[0]:
+        raise RuntimeError("OUTPUT_TRASH_VOLUME_MISMATCH")
+    trash = trash / "wvd"
+    _mkdir_plain(trash)
+    destination = trash / (path.name + "-" + uuid.uuid4().hex)
+    if os.path.lexists(destination):
+        raise RuntimeError("OUTPUT_TRASH_CONFLICT")
+    _require_identity(path, identity)
+    path.rename(destination)
+    _require_identity(destination, identity)
+    print(f"retired {path} -> {destination}")
+    return destination
 
 
 def _recover(record, current, root, journal, validate, *, failed=False):
@@ -201,6 +213,8 @@ def _recover(record, current, root, journal, validate, *, failed=False):
         actual = _identity(current)
         if actual == new_id:
             try:
+                if failed and old_id is not None and record["phase"] != "verified":
+                    raise RuntimeError("DIRECTORY_TRANSACTION_INTERRUPTED")
                 validate(current, previous=False)
             except BaseException:
                 if old_id is None:
@@ -217,15 +231,17 @@ def _recover(record, current, root, journal, validate, *, failed=False):
         else:
             validate(current, previous=True)
     if prepared.exists():
-        _remove_owned(prepared, new_id)
+        retire_output(prepared, new_id)
     if previous.exists():
         _require_identity(previous, old_id)
         validate(previous, previous=True)
+        _require_identity(current, new_id)
+        retire_output(previous, old_id)
     journal.unlink()
 
 
 def directory_transaction(current, prepare, validate, *, root, kind, required_bytes,
-                          checkpoint=lambda phase: None, allow_initial=False, unchanged=None):
+                          checkpoint=lambda phase: None, allow_initial=False, unchanged=None, needs_update=None):
     """Internal pack/candidate replacement; never deploys or scans outside its roots."""
     if kind not in ("resource", "candidate"):
         raise RuntimeError("DIRECTORY_TRANSACTION_KIND_INVALID")
@@ -248,19 +264,14 @@ def directory_transaction(current, prepare, validate, *, root, kind, required_by
         old_id = _identity(current) if current.exists() else None
         if old_id is None and not allow_initial:
             raise RuntimeError("DIRECTORY_TRANSACTION_CURRENT_MISSING")
-        historical = []
         for path in _children(root):
-            if path.name == "writer.lock":
-                continue
-            if path.is_dir() and path.name.startswith(("previous-", current.name + ".generation-previous-")):
-                historical.append(path)
-            else:
+            if path.name != "writer.lock":
                 raise RuntimeError("DIRECTORY_TRANSACTION_UNKNOWN_ENTRY:" + str(path))
         if kind == "candidate":
             for path in _children(current.parent):
                 if path.name.startswith((current.name + ".previous-", current.name + ".staging-")):
-                    historical.append(path)
-        inventory = _inventory(([current] if old_id is not None else []) + historical)
+                    raise RuntimeError("DIRECTORY_TRANSACTION_UNKNOWN_ENTRY:" + str(path))
+        inventory = _inventory([current] if old_id is not None else [])
         required_bytes = required_bytes() if callable(required_bytes) else required_bytes
         if not isinstance(required_bytes, int) or isinstance(required_bytes, bool) or required_bytes < 0:
             raise RuntimeError("DIRECTORY_TRANSACTION_SIZE_UNKNOWN")
@@ -271,12 +282,11 @@ def directory_transaction(current, prepare, validate, *, root, kind, required_by
         if not isinstance(available, int) or available < needed:
             raise RuntimeError("DIRECTORY_TRANSACTION_SPACE_LOW:" + json.dumps({
                 "available": available, "required": needed, "inventory": inventory}))
-        # Bound the whole inventory and reject insufficient space before hashing
-        # retained generations. A per-directory bound alone is not a global bound.
         if old_id is not None:
             validate(current, previous=True)
-        for path in historical:
-            validate(path, previous=True)
+            if needs_update is not None and not needs_update(current):
+                _require_identity(current, old_id)
+                return current
         nonce = uuid.uuid4().hex
         record = {"schema": 2, "kind": kind, "transaction": nonce, "current": str(current),
                   "root_identity": _identity(root), "current_identity": old_id,
@@ -301,7 +311,7 @@ def directory_transaction(current, prepare, validate, *, root, kind, required_by
             _durable_json(journal, record)
             checkpoint("prepared")
             if unchanged is not None and old_id is not None and unchanged(prepared, current):
-                _remove_owned(prepared, record["prepared_identity"])
+                retire_output(prepared, record["prepared_identity"])
                 journal.unlink()
                 return current
             if old_id is not None:
@@ -318,8 +328,6 @@ def directory_transaction(current, prepare, validate, *, root, kind, required_by
             validate(current, previous=False)
             record["phase"] = "verified"
             _durable_json(journal, record)
-            journal.unlink()
-            return current
         except BaseException as primary:
             try:
                 _recover(record, current, root, journal, validate, failed=True)
@@ -333,6 +341,13 @@ def directory_transaction(current, prepare, validate, *, root, kind, required_by
                 raise RuntimeError("DIRECTORY_TRANSACTION_CLEANUP_PENDING:primary=" + str(primary) +
                                    ";cleanup=" + str(cleanup)) from primary
             raise
+        # The switch is committed. A failed move keeps this journal for retry,
+        # never a second publication or an unindexed generation.
+        if old_id is not None:
+            _require_identity(current, record["prepared_identity"])
+            retire_output(previous, old_id)
+        journal.unlink()
+        return current
 
 
 def validate_pack(pack, *, allow_missing=False):
@@ -357,12 +372,13 @@ def validate_pack(pack, *, allow_missing=False):
 
 
 def generate_transaction(pack, generate, checkpoint=lambda phase: None, *, seed_missing=None,
-                         additional_bytes=0, additional_entries=0):
+                         additional_bytes=0, additional_entries=0, needs_update=None):
     pack = Path(pack).absolute()
     state = {}
     def required():
         manifest = json.loads((pack / "manifest.json").read_text(encoding="utf-8"))
         missing = 0
+        state["incomplete"] = False
         seen = set()
         for row in manifest["files"]:
             name = row["path"]; relative = Path(name)
@@ -372,11 +388,11 @@ def generate_transaction(pack, generate, checkpoint=lambda phase: None, *, seed_
             if not isinstance(row.get("bytes"), int) or isinstance(row["bytes"], bool) or row["bytes"] < 0:
                 raise RuntimeError("DIRECTORY_TRANSACTION_SIZE_UNKNOWN")
             if not (pack / relative).is_file():
+                state["incomplete"] = True
                 missing += row["bytes"]
         if not isinstance(additional_bytes, int) or additional_bytes < 0 or \
                 not isinstance(additional_entries, int) or additional_entries < 0:
             raise RuntimeError("DIRECTORY_TRANSACTION_SIZE_UNKNOWN")
-        state["incomplete"] = bool(missing)
         inventory = _inventory([pack])
         entries = inventory["entry_count"] + len(manifest["files"]) + additional_entries + 8
         return inventory["logical_bytes"] + missing + additional_bytes + \
@@ -392,5 +408,6 @@ def generate_transaction(pack, generate, checkpoint=lambda phase: None, *, seed_
     return directory_transaction(pack, prepare, validate,
         root=pack.parent.parent / ".local/resource-generation" / pack.name,
         kind="resource", required_bytes=required, checkpoint=checkpoint,
+        needs_update=lambda path: state["incomplete"] or needs_update is None or needs_update(path),
         unchanged=lambda ready, old: not state["incomplete"] and
             (ready / "manifest.json").read_bytes() == (old / "manifest.json").read_bytes())

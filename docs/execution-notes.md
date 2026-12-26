@@ -5,7 +5,7 @@
 ## Shell、路径与输出
 
 - Windows 使用已核实的 PowerShell 7，中文源码/日志显式 UTF-8。命令先收敛字段和范围，长输出写项目内日志；出现截断须缩小读取范围，不能按残缺输出判断。
-- `tool-paths.json` 同时约束子进程 TEMP/TMP、npm、Python、.NET/NuGet、符号缓存；主输出和 cwd 不能代替独立缓存设置。WPA 未设 `_NT_SYMCACHE_PATH` 会回退盘根 SymCache；现行分析器必须明确项目内缓存。不修改全局环境，不整清其它项目共享缓存。
+- `tool-paths.json` 约束子进程 TEMP/TMP、npm、Python、.NET/NuGet、符号缓存。构建和验证的临时目录随命令或隔离目录退出，PowerShell 透传本轮路径；主输出和 cwd 不能代替独立缓存设置。WPA 未设 `_NT_SYMCACHE_PATH` 会回退盘根 SymCache；现行分析器必须明确项目内缓存。不修改全局环境，不整清其它项目共享缓存。
 - Windows PowerShell 5.1 的中文脚本解码、模块路径和 Start-Process 继承句柄问题已出现过。保留管理脚本的 UTF-8 BOM 与批处理的 ASCII 无 BOM 格式；后台由原生 `--launch` 及明确继承句柄启动，不改为无归属 Start-Process。
 - 文件路径先核普通 DOS/UNC 祖先和重解析点，再在 Win32 I/O 边界加长路径前缀；不要让 `\\?\D:` 成为祖先路径，也不要将带 `/` 的相对成员直接拼到扩展路径。租约对外 root 与 Bundle.root 必须一致。
 - Windows `DirEntry.stat()` 本机可能缺有效 FileID/链接数；使用 `os.stat()` 或 Win32 句柄验证。活跃日志的目录 Length 可能滞后；用共享文件句柄实际长度和内容核对。逻辑长度、FileID 去重内容量、实占和可回收量分开，同盘移动不释放空间。
@@ -15,14 +15,14 @@
 
 ## 构建与候选
 
-- `build.py` 已有 argparse，`--help` 安全；旧“传 help 也完整构建”的说明已失效。资源同步/配置先于 begin_build，前端和原生完成后 finish_build；stage 只验证并写新候选，不回写作者源。单独增量编译不能伪造完成标记。
-- `windows-x64` 是 configure preset，`windows-release` 是 build preset。主服务与 test_head_response 在 `next/build/Release/`，其它原生合同目标在 `next/build/native/Release/`。构建中不改输入，不在正在运行的同一路径 EXE 上重新链接。同一构建树中的服务和测试共用 `wvd_native_games.pdb`，分开的 MSBuild 进程并发写入会触发 C1041，按顺序构建。测试程序通过不保证已部署 EXE 含相同业务字段。遇到 `BUSINESS_CONDITION_FIELD_INVALID` 时核对实际服务二进制、发布图中的字段和 `business_condition.cpp` 的唯一注册表。
+- 构建前先提交产品输入。资源同步若产生差异，核对后提交再构建。`begin_build` 冻结实际输入，前端和原生完成后 `finish_build` 核对产物。`stage` 复核来源与构建回执，不回写作者源。仅增量编译不能代替封存。
+- `windows-x64` 是 configure preset，`windows-release` 是 build preset。正式编译的主服务在 `next/build/Release/`。合同测试以本轮输出下的 `build/` 为二进制根，主服务与 test_head_response 位于其 `Release/`，其它原生目标在 `native/Release/`。构建中不改输入，不在正在运行的同一路径 EXE 上重新链接。同一构建树中的服务和测试共用 `wvd_native_games.pdb`，分开的 MSBuild 进程并发写入会触发 C1041，按顺序构建。测试程序通过不保证已部署 EXE 含相同业务字段。遇到 `BUSINESS_CONDITION_FIELD_INVALID` 时核对实际服务二进制、发布图中的字段和 `business_condition.cpp` 的唯一注册表。
 - OwnedWindowsJob 接收实际 EXE 绝对路径；命令名先经 PATH 解析。`cmd /d /s /c` 的最后参数按原始 shell 字符串处理，不套 CRT 反斜杠转义。进程退出码以原始 HANDLE 为准，父进程退出不等于持管道的后代退出；只回收本 Job 后代。
 - MSVC 大型测试入口曾栈溢出；按真实栈将入口/大型局部拆分，不提高生产栈、删断言或将此误归因于游戏泄漏。大对象节数问题使用既有 `/bigobj` 与分文件组织；Windows 头先定义 NOMINMAX。
 - C++ JSON 遍历先保存命名值再取 items，避免借用临时对象；单元素数组用 `J::array({condition})`。HANDLE 获取后立即由 RAII 接管，不能先分配缓冲再接管。
 - 冻结成员建立硬链接须使用原冻结句柄/租约。原始 `0xC0000265/STATUS_TOO_MANY_LINKS` 才允许同租约流式复制；重启不会减少硬链接。真实拒删夹具先验证 DELETE-open 返回共享冲突，只有元数据读句柄不一定复现生产租约。
 - 新生成语义探针的源 SHA 必须与作者源相符。模型/词表校验按锁定原字节；英文词表 CRLF 与 checkout LF 不同不能靠改锁“修复”。版本和第三方许可引用交付文档，不复制第二套锁值。
-- 刚复制的 EXE/DLL 可能暂阻 staging 重命名；原事务有界等待，超限保留失败/回滚。旧标记缺字段不能补造、新 UUID 不能绕过未结事务。
+- `previous-*` 仅在目录切换事务内有效。切换失败核事务及目录身份，禁止换名绕过。已验证后移出失败时保留原事务，排除占用后经同一入口重试。身份变化、未知成员或旧标记缺失先查来源，不补造标记。
 
 ## 隔离验证与资料收尾
 
@@ -30,12 +30,12 @@
 - `run_contracts` 与 `source_identity` 排除 docs、next/docs 及各层 README/AGENTS；文档变化不要求重建产品。证据复用仍核产品输入、二进制、依赖和实际验收范围，未证明部分写未验。
 - `--submission-history` 包含真实 65,536 记录容量夹具；只有相关容量/计量改动才运行。普通防重/回读用 `test_native_application --submission-readonly <隔离pack> <quests> <全新data-root>`。单独运行测试也必须自行完成产物收尾，不假定 runner 帮它移动大夹具。
 - 原帧识别使用 manifest 闭合的隔离 pack 和锁定模型；源码 pack 中额外文件不能偷偷放入 BundleLease。`materialize_pack` 只复制清单内成员，模型按 `materialize_recorded_models` 核哈希。独立根应简短，但不能缩短夹具掩盖需要验证的长路径错误。
-- `test_native_publication --recorded-admission <隔离目录>` 从 `next/` 执行。把 `.local/rpt13/rework/fixtures` 中的原流程、回执、资源清单和帧（含郊外菜单 `outskirts.png`）复制到全新隔离目录。按 `bundle/publication-layout.json` 的 `resource_digest` 定位 `.asset-sets/<摘要>/manifest.json`，从匹配的 `dist/wvd-next-snow-pressure/pack` 逐项核对大小与 SHA-256，仅复制清单成员到该清单旁的 `payload/`，缺失或不符时停止。回放结束后可移走临时资源副本。
+- `test_native_publication --recorded-admission <隔离目录>` 从 `next/` 执行。复制 `.local/rpt13/rework/fixtures` 的原流程、回执、清单及帧到独立目录。用 `bundle/publication-layout.json` 的 `resource_digest` 定位 `.asset-sets/<摘要>/manifest.json`。按清单逐项核大小和 SHA-256，仅将匹配成员写入该清单旁的 `payload/`。资源取自当前包的 `pack/`，其中 `parameters/semantic-assets.json` 用 `git show 23fd2528:next/packs/wvd/parameters/semantic-assets.json` 的原始字节，避免文本重编码。缺失或不符即停，回放后移出隔离目录。
 - `test_native_author` 窄识图入口从 `next/` 运行；需要公共步骤的入口必须装配 PublicStepScope。需要轨迹的 `WVD_CLOSURE_ROOT` 先创建全新目录；断言输出不等于轨迹已落盘。修改图后重新封存，不复用已移动出的 compiler。
 - DeliveryUnknown 测试必须真实保留未决条件；受控 FlowPorts 默认 settle_observed_input=true，若要证明清理未确认则显式返回 false。故障注入须证明已到真实 HANDLE/输入/期限边界，不靠替身绕过本轮核心链路。
 - Playwright 定向执行使用 `node node_modules/@playwright/test/cli.js test ... --grep ...` 或 `npm exec -- playwright test ... --grep ...`；遗漏分隔符可能跑整个文件。beforeunload 取消不能用等待已取消导航的 reload 超时来判丢草稿；正式草稿页不自动刷新。
 - 本机文件 symlink 可因 WinError 1314 无法创建；保留未执行结论，junction 拒绝不能冒充所有 symlink 用例通过。构建/受控叶子/离线原帧/API 2xx 各有边界，不能当游戏成功。
-- 输出预算、失败证据和结束去向在执行前明确。保留最小回执/必要唯一原帧，可重建测试整树不逐轮积累；现存原始证据和恢复材料不能随文档清理移动。
+- `run_contracts.py` 的原生、.NET、前端验证产物及日志只写本轮全新目录。成功或用例失败都按目录身份整批移出，命令输出给出结果及去向。回执写入、身份核对或移动失败时保留冲突现场，先处理首因再清理。单独运行测试也须核对实际写入目录。
 
 ## 服务、设备与观察
 
@@ -67,9 +67,9 @@
 
 测试输入、素材、工具实际读取的文件先核消费者与有效断言；不能因同目录某份报告过期就整套搬走，也不能因旧工具内部互相引用而认定整套仍有当前用途。核对范围包括 JSON、日志、CSV 和旧验证脚本，不能只统计 Markdown。未解故障只保留对应身份和窗口的必要原帧、日志与回执；正常进展不复制截图。正式配置、业务结果、未决输入、用户修改不属于普通文档清理。
 
-可重建夹具、缓存及构建副本在执行前明确所有者、增量预算和结束去向，完成后收尾，不逐轮保留整树。当前/必要回滚候选、匹配符号、配置或设备备份仍有恢复职责时，必须在受保护位置，绝不依赖普通 trash。Git 不替代未提交数据备份。
+普通验证结束，核进程退出和实际写入位置，移出本轮临时构建、验证目录、日志、截图和报告。只把结论与复验方法写回原文。未解决故障按问题保留最小输入及首因，替换旧样本，关闭后移出。正式数据、用户原件和不可重建配置另行保护。
 
-普通 trash 允许用户清空，只接收已确认退出用途的材料。移动前核实际绝对来源、同盘目标、不覆盖及恢复依据；移动后核 SHA 和源退出。唯一资料没有 Git 或其它明确恢复依据不得清理。旧迁移清单不保证目标今天仍在，同盘移动不释放空间；永久删除另需明确授权。复用本次小型移动清单，不为清理另建长期台账。
+已确认退出的产物移动到来源盘已有 `trash`。先核绝对路径、链接、身份和占用，目标不覆盖，移动后核原位置退出与目标身份。沿用命令回执，不另建索引。回收区允许清空，不能作为运行依赖或版本来源。同盘移动不释放空间。
 
 ## Git 与交付
 

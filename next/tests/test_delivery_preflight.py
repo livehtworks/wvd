@@ -1,6 +1,7 @@
 """预检只使用新临时目录与替身 HTTP 端口，不操作正式服务或设备。"""
 import argparse
 import importlib.util
+import sys
 import json
 from pathlib import Path
 import shutil
@@ -8,6 +9,10 @@ import subprocess
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+
+NEXT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(NEXT / "tools"))
 
 
 def source_change_case():
@@ -24,6 +29,11 @@ def source_change_case():
             raw = json.dumps(value).encode()
             (module.ROOT / "resources/authoring" / name).write_bytes(raw)
             (module.ROOT / "packs/wvd/parameters" / name).write_bytes(raw)
+        (repo / ".gitignore").write_text("next/.local/\nnext/build/\n", encoding="utf-8")
+        model_lock = module.ROOT / "resources/recognition/ocr-models.json"
+        model_lock.parent.mkdir()
+        shutil.copyfile(NEXT / "resources/recognition/ocr-models.json", model_lock)
+        (module.ROOT / "build/generated/ocr_models.sha256").write_text(module.sha256(model_lock), encoding="ascii")
         source = module.ROOT / "resources/authoring/semantic-assets.json"
         (module.ROOT / "build/generated/semantic_catalogue.sha256").write_text(module.sha256(source), encoding="ascii")
         for args in (("init", "-q"), ("config", "user.name", "Isolated delivery test"),
@@ -66,7 +76,7 @@ def candidate_cases(candidate):
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
-            common = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(fixture / "tools/manage_service.ps1"),
+            common = ["pwsh", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(fixture / "tools/manage_service.ps1"),
                       "-CandidateRoot", str(fixture), "-DataRoot", str(root / "fake-data"), "-Port", str(server.server_port)]
 
             def invoke(action):
