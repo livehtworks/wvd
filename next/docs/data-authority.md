@@ -71,7 +71,8 @@
 | 候选 `pack/`、`data/quest.json`、`web/` | 构建生成的只读输入；不能用运行数据覆盖 |
 | `execution-publication/current/` | 当前一个程序版本的派生槽位，包含 bundle 与资源集合 |
 | `execution-publication/state.json` | 槽位阶段、目录 FileID、最近 run/request/revision，跨版本导航重新核验期间保留 `release_digest` |
-| 旧 `published/<request>/`、`published/.asset-sets/`、`published/asset-objects/` | 旧发布/缓存历史；不是新请求的写入入口，未经核定不得清理 |
+| 旧 `published/<request>/` | 旧执行程序和资源副本。历史查询、计数和防重读取上节的业务记录。新任务只使用当前槽位 |
+| `published/.asset-sets/`、`published/asset-objects/` | 旧共享资源与缓存，存在时计入启动存储预算。先核剩余副本的依赖，不能随单个请求一起移出 |
 | `asset-cache/`、`active-snapshots/`、`probe-snapshots/` | 派生资源/自定义头像/观察快照；活动租约和引用关系仍保护其内容 |
 
 `NativePublisher` 是唯一发布器；`ExecutionPublication` 只管理一个派生槽位的复用和退出。相同 revision 核验原包身份后复用真实文件，不按请求新增整包。Coordinator 在 worker 输入前把槽位绑定到实际 RunStore；接管前失败撤回绑定及本次未接管目录，接管后不能因响应异常或快速完成撤包。
@@ -87,6 +88,8 @@
 只有原始 `STATUS_TOO_MANY_LINKS` 允许从同一冻结句柄作 64KiB 流式复制，其余硬链接错误保留。发布准入按逻辑别名最坏复制量、缺失内容和事务余量预留；计量失败/溢出在创建 staging 前拒绝。`.cleanup-pending-*` 记录准备/撤回故障，必须同时保留 primary/cleanup 错误，不能批量清空解除门禁。
 
 源码资源同步与候选打包是两个显式事务。`sync_authoring_resources()` 在冻结构建输入前生成包副本；`stage()` 只校验并写入本次拥有的空候选。候选旁 `.<current>.transactions/` 及 `.local/resource-generation/<pack>/` 保存 writer.lock、journal、prepared/previous 身份；持锁恢复上一笔，历史残留仍参与计量。保留 previous 不表示已实现长期上限。
+
+旧发布副本退出时，核对请求与运行身份、已落盘终态、未结输入、租约、事务及恢复依赖。已确认无用途的副本可以单独移出，无需旧布局转换。保留原始请求、运行回执、维护记录和当前槽位。现有程序未自动回收旧目录。
 
 ## 存储额度与诊断
 
