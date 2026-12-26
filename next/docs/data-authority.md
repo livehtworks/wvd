@@ -33,7 +33,7 @@
 
 `inn_icon`、`guild_icon`、`edge_of_town_icon`、`ruins_icon` 的替代证据不足以证明已退出旧工程、用户扩展、manifest 和测试；`supportSkillCheck.png` 仍有旧 Python 消费者，原图与包副本保持。未入包头像仍承担导入和来源职责。同像素图片可以具有不同语言别名或测试身份，不能按重复 SHA 合并；空 source_refs 也不能证明无用途。
 
-[历史逐图引用证据](../../docs/reviews/evidence/asset-reference-closure-20261026.json)仅代表当时静态扫描；其中错误来源元数据已通过原生成器修正，图片字节未改，不能继续列作待修。处置前还须核作者配方、隐式资源登记、冻结清单、测试、旧功能与用户扩展消费者；动态名称及缺失引用标为未确认。用途已退出且功能/验证已承接后，才在明确范围内移至来源盘 trash。唯一原帧、失败证据和用户素材不随文档收束移动。
+图片去留由作者配方、隐式资源登记、冻结清单、测试及用户扩展的实际依赖决定。旧扫描结果只描述当时的引用，见 Git 提交 `e5ad8f55` 下的 `docs/reviews/evidence/asset-reference-closure-20261026.json`。旧审计输出不参与构建。动态名称须沿实际解析逻辑核实。
 
 ## 导入与 Schema 的适用范围
 
@@ -89,7 +89,7 @@
 
 只有原始 `STATUS_TOO_MANY_LINKS` 允许从同一冻结句柄作 64KiB 流式复制，其余硬链接错误保留。发布准入按逻辑别名最坏复制量、缺失内容和事务余量预留；计量失败/溢出在创建 staging 前拒绝。`.cleanup-pending-*` 记录准备/撤回故障，必须同时保留 primary/cleanup 错误，不能批量清空解除门禁。
 
-源码资源同步与候选打包是两个显式事务。`sync_authoring_resources()` 在冻结构建输入前生成包副本；`stage()` 只校验并写入本次拥有的空候选。候选旁 `.<current>.transactions/` 及 `.local/resource-generation/<pack>/` 保存 writer.lock、journal、prepared/previous 身份；持锁恢复上一笔，历史残留仍参与计量。保留 previous 不表示已实现长期上限。
+源码资源同步和候选打包各有事务。`sync_authoring_resources()` 同步构建输入，`stage()` 只写本次拥有的空候选。候选旁的事务目录和 `.local/resource-generation/<pack>/` 使用稳定的 `writer.lock`。中断时按 journal 恢复，prepared 和 previous 只在交接期间存在，不能留作历史版本。
 
 旧发布副本退出时，核对请求与运行身份、已落盘终态、未结输入、租约、事务及恢复依赖。已确认无用途的副本可以单独移出，无需旧布局转换。该操作不处理请求、运行记录、维护记录或当前槽位。
 
@@ -149,7 +149,7 @@ HTTP 错误保留 `error_code`、message 和可用 details；网络失败可能�
 
 现有维护代码把原树放进普通盘根 `trash/wvd-publication-history`，这与恢复材料必须受保护的约束冲突，且已发生原件缺失。因此旧批量转换保持停止，不以布局统一作为新任务可用前提。故障与缺失范围见[项目状态](../../docs/project-status.md)；本次只明确差距，不修改维护代码或继续转换。
 
-历史回执退出后不能再按原路径读取，根请求防重与未结事实独立保护。未确认送达的输入、仍被引用的诊断索引、测试输入和当前恢复材料不得按日期淘汰。旧 Python config/mod/logs/dist 和用户文件仍归原所有者，不作为新版双读双写链。
+明细退出后无法再按旧路径读取。根请求防重、未结输入、实际恢复依赖和用户配置由各自所有者维护。旧 Python config/mod/logs/dist 及用户文件仍归原所有者，原生服务不双读双写。
 
 ## 实现定位
 

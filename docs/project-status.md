@@ -29,7 +29,7 @@
 - 新任务、工作流和续轮已统一到单个派生执行槽位；同 revision 复用，退出版本前核终态、未结副作用和租约。请求和业务记录仍在 `requests/`、`runs/`。旧 `published/` 已清空，按请求生成的副本及其专用共享缓存均已移出。当前安装使用的 `asset-cache/` 保留一份。已退出的历史明细及过期转储、跟踪与符号已移出，旧索引中的路径及摘要只作历史定位。根请求仍可防重，保留未完目标、当前绑定、未决输入和未结故障所需记录。正式包已改为根请求累计计数、同批成功轮明细退出与跨批容量门禁。隔离核验覆盖计数、重开、防重复计数、正常退出、失败保留和文件篡改拒绝。已核对服务进程、监听、工作台及空闲状态，配置和用户流程未变。未启动游戏任务，实际连续运行占用未验。最小回执：`next/.local/retained-evidence/publication-lifecycle.json`。
 - 战斗攻击菜单缺失的停滞检测、选人网格、迟到奖励和同 owner Boot 接续已有修复；下方战斗证据只证明其明确范围，不证明全部故障或长期稳定性已解决。
 - 旧历史转换已停止：原生 journal 最后为 494 committed / 2 rolled_back，无 pending。恢复原件曾误置普通 trash 并已缺失，整体旧布局回滚不保证；存储生命周期 T0 仍 OPEN。具体差距见下方未结问题，不继续批量转换。
-- 线上 CI 保持停用，验证留在本地；旧发布工作流仍有手动入口，不执行。资料收尾规则见[执行注意项](execution-notes.md)。
+- 本项目只做本地验证。个人 master 的产品改动匹配仓库工作流触发条件，提交与推送遵循[项目规则](../AGENTS.md)。
 
 ## 诊断与复验
 
@@ -44,11 +44,11 @@
 | P1 游戏停滞与模拟器崩溃 | 12 月 13 日 01:58:05、07 出现 nvlddmkm 153，01:58:10 实例 2 在 libRenderer.dll+0x92c299 致命退出。驱动与渲染库的因果关系、历史故障及游戏冻结原因仍未确认。 | 以本次转储和模块版本对照复发现场，不套用旧库偏移。 |
 | P1 内存归因 | 入本中断实例 `FEE3AB23…` 的 run 1 在故障采样时系统提交余量约 159 MiB，匹配工作空间估算约 170 MiB。早期故障的 8.7 MiB 记录见 `586f9642`。首段百轮批次 run 4–11 清理后堆已分配量在 13.3–18.7 MiB 间波动，核心对象存活数均为零，未见连续增长。 | 对比同实例 `memory-lifecycle.json` 的同阶段样本。历史 5 轮 377,114 字节差额与失败采集仍未归因。 |
 | P2 设计承接与验收缺口 | 动态 Boot 的资源依赖冻结、业务工厂直接生成强类型程序尚未完整承接；当前仍经已验证的 JSON 编译入口。全任务长期运行及全部第三方最坏停止时间没有证明。 | 按真实调用链限定改动与验收，保持现入口唯一所有者；未接入的新设计不能冒称可用。 |
-| P2 素材与历史恢复限制 | 部分随机/维护/特殊页面缺原帧；旧工作区 17 处修改有 49 份原始版本及补丁，但忽略材料整树恢复不可保证，部分旧 EXE 无匹配 PDB。 | 保留现有证据和用户资产；明确缺失范围，不猜素材、补造记录或恢复保证，不阻塞无关正常开发。 |
+| P2 素材与历史恢复限制 | 部分随机、维护及特殊页面缺原帧，部分旧 EXE 无匹配符号。 | 只在具体验证需要时补采。未跟踪的旧工作区内容不能靠 Git 恢复。 |
 
 本次 MuMu 转储位于 `%LOCALAPPDATA%/CrashDumps/MuMuNxDevice.exe.31584.dmp`，SHA256 `33147803cf2d28b59a49005f301daaf2c287474c051d4785e6827686381f7362`。本机调试摘要在 `next/.local/dh7-zh-261213/mumu-31584.log`。异常为 `0xc0000409 / FAST_FAIL_FATAL_APP_EXIT`，渲染库 SHA256 `2bb79db501af4c0e2160636be66fc2198e84eb3cb7cfa3fb283719ac8aef2dc0`，仅有导出符号。
 
-旧盘点比较误报已修复：四处 `ast.unparse` 表达式仅引号展示不同，改为完整 AST 比较并独立对照固定 Git 源码；其它元数据、调用顺序、业务归属变更范围和资产断言保持。历史源哈希仍逐项核验，工作树的生产源码、构建配置及许可证仍作完整 blob 比较，允许当前变更记录和 Fork 声明正常更新。`test_inventory.py` 全部 13 项通过，含真实参数/运算符/格式/位置篡改及两份快照同时篡改的反例；两份历史 JSON 未改。不以此离线通过宣称游戏验收。
+迁移基线比较按完整语法树核对调用，同时检查原提交的源码哈希及工作区的生产源码、构建配置与许可证。两份 JSON 是现行断言输入。
 
 单执行槽位的隔离验证覆盖准备所有权、版本退出/重开、历史请求回读、绑定撤回双错误和实际续轮计量；真实定义进入第二轮后受控停止，成功数仍为 1、设备输入 0。这证明离线生命周期行为，不冒充游戏成功。预算按文件句柄实际长度计量，未放宽容量门禁。
 
@@ -59,9 +59,9 @@
 - 存储事故与责任、缺失范围：[原事故记录](https://github.com/livehtworks/wvd/blob/e5ad8f554892c643881d607ed2ab876596683a66/docs/reviews/incidents/t0-storage-lifecycle-20261026.md)；已结束的硬链接修复过程从统一历史快照查询。
 - 游戏停滞与渲染：[战斗修复](https://github.com/livehtworks/wvd/blob/e5ad8f554892c643881d607ed2ab876596683a66/docs/reviews/runtime/combat-animation-stall-20261030.md)、[崩溃证据](https://github.com/livehtworks/wvd/blob/e5ad8f554892c643881d607ed2ab876596683a66/docs/reviews/incidents/mumu-renderer-crash-20261009.md)。战斗原帧及 SHA 位于 [回归素材](../next/tests/fixtures/combat-progress/cases.json)，有限原帧回放不能证明全部故障已解决。
 - 内存：[修复与未归因范围](https://github.com/livehtworks/wvd/blob/e5ad8f554892c643881d607ed2ab876596683a66/docs/reviews/runtime/memory-resolution-20261007.md)。历史采集失败、缺第二 join 和未覆盖分配仍是限制，不用后续分析工具成功改写原结论。
-- 必要本地旧证据：[真实轮次内存观察](reviews/runtime/giant50-log-memory-20261006.json)保留未归因及失败半轮区别，[导航失败原帧](reviews/evidence/giant116-navigation-stall-20261006.png)保留唯一像素证据；它们不是当前进程测量。旧 Maa 的[失败内存样本](../validation/maafw-windows-20260913/reports/memory_samples.json)仅解释已否决选型，不能用于当前原生进程归因，历史环境与验收界限从原 Git 记录读取。
-- 旧巡检已归并到 `next/.local/retained-evidence/inspection-issues/` 的 10 个必要文件，保留结果路径/SHA、历史停点完整 pending 和四张原帧；发布生命周期最小回执见上文。这些不随报告正文退出而移动。
+- 历史内存观察、导航停滞图和 Maa 样本可从 `e5ad8f55` 中的 `docs/reviews/runtime/giant50-log-memory-20261006.json`、`docs/reviews/evidence/giant116-navigation-stall-20261006.png` 和 `validation/maafw-windows-20260913/reports/memory_samples.json` 查询。历史测量不能代表当前原生进程。
+- 旧工作区的 17 个最终文件可从 `e741924a` 恢复，原基线为 `c2b5bee1`。测试草稿已由正式提交承接。仍需定位的停点和故障原帧按问题查看 `next/.local/retained-evidence/inspection-issues/`，无需保留旧巡检目录。
 
-历史正文已由本地 Git 和个人远端保存，本页引用固定版本，不依赖普通 trash 恢复事故经过。2026-11-01 只读查询确认个人仓库已有 [启动链事故 #10](https://github.com/livehtworks/wvd/issues/10) 等记录；其正文是旧阶段快照，本次未更新或关闭远端 Issue，也不据此改写上表结论。
+历史问题的讨论见[个人仓库 Issues](https://github.com/livehtworks/wvd/issues)。当前未结范围以上表为准。
 
 Unknown、未结付款/报告、低意志力、多人死亡及人工停止保留原现场和保护；不能为关闭问题而确认、取消或重放。

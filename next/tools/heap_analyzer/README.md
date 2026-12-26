@@ -54,7 +54,7 @@ the held measurement and matching acknowledgement before and after capture.
 and legacy unverified boundaries cannot authorize comparison. The analyzer's
 `analysis_complete` does not replace the wrapper's `comparison_eligible` decision.
 
-Focused checks use isolated roots under `next/.local/`: `test_event_page_copy`,
+Focused checks use a fresh direct child of `next/.local/tmp/` for `test_event_page_copy`,
 `heap_fixture`, `verify_heap_capture.ps1`, `verify_trace_guards.ps1`, and the
 `analyzer_budget` project. Capture of the fixture requires administrator rights;
 it never enables snapshots for the game/tool process. No full game loop is needed.
