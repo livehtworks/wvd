@@ -62,14 +62,14 @@ jobs:
             $validBase = $LASTEXITCODE -eq 0
           }
           if ($validBase -and -not $eolChanged) {
-            python next/tools/run_contracts.py --changed-from $baseSha --output next/.local/ci-contracts
+            python next/tools/run_contracts.py --changed-from $baseSha --output next/.local/tmp/ci-contracts
           } else {
-            python next/tools/run_contracts.py --module runtime --module devices --module recognition --module app --module tools --module web --output next/.local/ci-contracts
+            python next/tools/run_contracts.py --module runtime --module devices --module recognition --module app --module tools --module web --output next/.local/tmp/ci-contracts
           }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: native-contract-evidence
           path: |
-            next/.local/ci-contracts
+            next/.local/tmp/ci-contracts
             next/.local/logs

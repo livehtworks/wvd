@@ -28,7 +28,7 @@ python next/tools/package_functional.py
 
 ```powershell
 python tools/run_contracts.py --module runtime --plan
-python tools/run_contracts.py --module runtime --output .local/<本轮全新隔离目录>
+python tools/run_contracts.py --module runtime --output .local/tmp/<本轮全新隔离目录>
 ```
 
 可用模块由脚本 argparse 决定，包括 runtime、devices、recognition、app、tools、web。容量边界用例会生成大量文件，不因“回归”二字默认重跑。源码支持、离线通过、构建、打包、部署、游戏正常路径和异常恢复分别记录，不外推全任务通过。

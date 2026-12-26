@@ -31,9 +31,9 @@
 - `--submission-history` 包含真实 65,536 记录容量夹具；只有相关容量/计量改动才运行。普通防重/回读用 `test_native_application --submission-readonly <隔离pack> <quests> <全新data-root>`。单独运行测试也必须自行完成产物收尾，不假定 runner 帮它移动大夹具。
 - 原帧识别使用 manifest 闭合的隔离 pack 和锁定模型；源码 pack 中额外文件不能偷偷放入 BundleLease。`materialize_pack` 只复制清单内成员，模型按 `materialize_recorded_models` 核哈希。独立根应简短，但不能缩短夹具掩盖需要验证的长路径错误。
 - `test_native_publication --recorded-admission <隔离目录>` 从 `next/` 执行。复制 `.local/rpt13/rework/fixtures` 的原流程、回执、清单及帧到独立目录。用 `bundle/publication-layout.json` 的 `resource_digest` 定位 `.asset-sets/<摘要>/manifest.json`。按清单逐项核大小和 SHA-256，仅将匹配成员写入该清单旁的 `payload/`。资源取自当前包的 `pack/`，其中 `parameters/semantic-assets.json` 用 `git show 23fd2528:next/packs/wvd/parameters/semantic-assets.json` 的原始字节，避免文本重编码。缺失或不符即停，回放后移出隔离目录。
-- `test_native_author` 窄识图入口从 `next/` 运行；需要公共步骤的入口必须装配 PublicStepScope。需要轨迹的 `WVD_CLOSURE_ROOT` 先创建全新目录；断言输出不等于轨迹已落盘。修改图后重新封存，不复用已移动出的 compiler。
+- `test_native_author` 窄识图入口从 `next/` 运行；需要公共步骤的入口必须装配 PublicStepScope。优先用 `python -B tools/validate.py --case native-capture`（示例）或 `run_contracts.py`。两者在子进程设置 `WVD_CLOSURE_ROOT`，路径必须是 `next/.local/tmp/` 直接下属的全新独占目录。手动调用需先创建该目录并在子进程设置绝对路径，连同 TEMP、TMP、TMPDIR 一起隔离，结束后整批移入同盘 trash。战斗编辑器测试在该目录内新建 `combat-editor`。修改图后重新封存，不复用已移动出的 compiler。
 - DeliveryUnknown 测试必须真实保留未决条件；受控 FlowPorts 默认 settle_observed_input=true，若要证明清理未确认则显式返回 false。故障注入须证明已到真实 HANDLE/输入/期限边界，不靠替身绕过本轮核心链路。
-- Playwright 定向执行使用 `node node_modules/@playwright/test/cli.js test ... --grep ...` 或 `npm exec -- playwright test ... --grep ...`；遗漏分隔符可能跑整个文件。beforeunload 取消不能用等待已取消导航的 reload 超时来判丢草稿；正式草稿页不自动刷新。
+- 从 `next/` 执行 `python -B tools/validate.py --playwright --list` 只核用例发现。实测前先核隔离站点和用例前提，定向传文件名和 `--grep`。截图使用 `info.outputPath`，结果和日志跟随本轮目录退出。依赖 `closure-server.mjs` 的用例需要单独准备同一隔离目录中的 `candidate` 并显式共享 `WVD_CLOSURE_ROOT`，不由此命令启动服务。beforeunload 取消不能用等待已取消导航的 reload 超时来判丢草稿；正式草稿页不自动刷新。
 - 本机文件 symlink 可因 WinError 1314 无法创建；保留未执行结论，junction 拒绝不能冒充所有 symlink 用例通过。构建/受控叶子/离线原帧/API 2xx 各有边界，不能当游戏成功。
 - `run_contracts.py` 的原生、.NET、前端验证产物及日志只写本轮全新目录。成功或用例失败都按目录身份整批移出，命令输出给出结果及去向。回执写入、身份核对或移动失败时保留冲突现场，先处理首因再清理。单独运行测试也须核对实际写入目录。
 

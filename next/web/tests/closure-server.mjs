@@ -4,8 +4,7 @@ import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-const root = process.env.WVD_CLOSURE_ROOT;
-if (!root || !path.isAbsolute(root)) throw new Error('WVD_CLOSURE_ROOT_REQUIRED');
+import { root } from './closure-root.mjs';
 const candidate = path.join(root, 'candidate');
 for (const port of [18754, 18755]) await new Promise((resolve, reject) => {
   const probe = net.createServer(); probe.once('error', reject);

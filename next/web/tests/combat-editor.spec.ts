@@ -2,7 +2,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { resolve } from 'node:path';
 
 const base = 'http://127.0.0.1:18758';
-test('战斗列表紧凑布局：宽屏和放大等效视口只读核对', async ({ page, request }) => {
+test('战斗列表紧凑布局：宽屏和放大等效视口只读核对', async ({ page, request }, info) => {
   expect(process.env.WVD_STRATEGY_ISOLATED).toBe('1');
   const forbidden: string[] = [];
   await page.route('**/*', async route => {
@@ -40,9 +40,9 @@ test('战斗列表紧凑布局：宽屏和放大等效视口只读核对', async
     expect(cells).toEqual(header);
     await expect(page.getByRole('button', { name: '开始调试', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: '保存战斗方案', exact: true })).toBeVisible();
-    await page.locator('.strategy-editor').screenshot({ path: `test-results/combat-compact-${width}.png` });
+    await page.locator('.strategy-editor').screenshot({ path: info.outputPath(`combat-compact-${width}.png`) });
     await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({ path: `test-results/workbench-compact-${width}.png`, fullPage: true });
+    await page.screenshot({ path: info.outputPath(`workbench-compact-${width}.png`), fullPage: true });
   }
   await page.getByRole('button', { name: '设备与高级', exact: true }).click();
   for (const width of [1920, 390]) {
@@ -52,7 +52,7 @@ test('战斗列表紧凑布局：宽屏和放大等效视口只读核对', async
     if (await page.locator('.preview-empty').isVisible())
       expect((await page.locator('.preview-empty').boundingBox())!.height).toBeLessThanOrEqual(45);
     await page.evaluate(() => window.scrollTo(0, 0));
-    await page.screenshot({ path: `test-results/workbench-advanced-${width}.png`, fullPage: true });
+    await page.screenshot({ path: info.outputPath(`workbench-advanced-${width}.png`), fullPage: true });
   }
   expect(forbidden).toEqual([]);
   const after = await (await request.get(base + '/api/v1/profile')).json();
@@ -109,7 +109,7 @@ test('真实分区保存：拖动排序、怪物头像及调试提交入口', as
   const saved = await (await request.get(base + '/api/v1/profile')).json();
   expect(saved.profile.STRATEGY.find((entry: any) => entry.group_name === group.group_name).skill_settings.map((v: any) => v.role_var)).toEqual(expected);
   expect(saved.profile.STRATEGY.map((v: any) => `${v.group_name} ${v.skill_settings.length} 项`)).toEqual(expectedNames);
-  await page.screenshot({ path: `test-results/combat-drag-${info.project.name}.png` });
+  await page.screenshot({ path: info.outputPath(`combat-drag-${info.project.name}.png`) });
 
   await page.getByRole('button', { name: '怪物配置', exact: true }).click();
   await page.getByRole('button', { name: '添加怪物', exact: true }).click();
@@ -134,7 +134,7 @@ test('真实分区保存：拖动排序、怪物头像及调试提交入口', as
   const builtin = await request.get(base + '/api/v1/combat/portraits/' + Buffer.from('combat_scorpion_portrait').toString('hex'));
   expect(builtin.status()).toBe(200); expect(builtin.headers()['content-type']).toBe('image/png');
   await page.locator('.enemy-rules').scrollIntoViewIfNeeded();
-  await page.screenshot({ path: `test-results/combat-enemies-${info.project.name}.png` });
+  await page.screenshot({ path: info.outputPath(`combat-enemies-${info.project.name}.png`) });
   await page.getByRole('button', { name: '常用参数', exact: true }).click();
   await page.getByRole('option', { name: `${group.group_name} ${group.skill_settings.length} 项`, exact: true }).click();
   await page.getByRole('button', { name: '开始调试', exact: true }).click();

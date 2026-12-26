@@ -140,8 +140,10 @@ class BuildResourceContract(unittest.TestCase):
                         (tools / name).write_bytes((source / name).read_bytes())
                     build.run("short-owned", [sys.executable, "-c", "print('owned')"], cwd=isolated, timeout_seconds=5)
                     self.assertFalse(list((isolated / ".local/logs").iterdir()))
-                    scratch = isolated / ".local/current"
-                    scratch.mkdir()
+                    with self.assertRaisesRegex(RuntimeError, "TEST_OUTPUT_OUTSIDE_SCRATCH"):
+                        build.run("refuse", [sys.executable, "-V"], scratch=isolated / ".local/cache")
+                    scratch = isolated / ".local/tmp/current"
+                    scratch.mkdir(parents=True)
                     # Exercise the real CreateProcess environment block and a
                     # real descendant, including Unicode; no mocked launcher.
                     probe = (
@@ -149,7 +151,7 @@ class BuildResourceContract(unittest.TestCase):
                         "fd,name=tempfile.mkstemp(prefix='路径-');os.close(fd);p=pathlib.Path(name);"
                         "print(json.dumps({'temp':str(p),'symcache':os.environ['_NT_SYMCACHE_PATH'],"
                         "'npm':os.environ['npm_config_cache'],'nuget':os.environ['NUGET_PACKAGES'],"
-                        "'unicode':os.environ['WVD_PATH_TEST_UNICODE']}));"
+                        "'root':os.environ['WVD_CLOSURE_ROOT'],'unicode':os.environ['WVD_PATH_TEST_UNICODE']}));"
                         "subprocess.run([sys.executable,'-c',\"import os;print('descendant='+os.environ['TEMP'])\"],check=True)"
                     )
                     before = dict(os.environ)
@@ -167,6 +169,7 @@ class BuildResourceContract(unittest.TestCase):
                     result = next(json.loads(line) for line in log.splitlines() if line.startswith("{"))
                     self.assertTrue(Path(result["temp"]).is_relative_to(scratch / "logs/tmp"))
                     self.assertTrue(Path(result["temp"]).is_file())
+                    self.assertEqual(Path(result["root"]), scratch)
                     for key in ("symcache", "npm", "nuget"):
                         self.assertTrue(Path(result[key]).is_relative_to(isolated / ".local/cache"))
                     self.assertEqual(result["unicode"], "路径-验证")

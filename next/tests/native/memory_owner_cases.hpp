@@ -1,12 +1,12 @@
 #pragma once
 
+#include "test_output.hpp"
 #include "platform/windows/bundle_lease.hpp"
 
 namespace closure {
 inline int memory_owner_census(const char *source_path, const char *frame_path) {
-    const auto *output = std::getenv("WVD_CLOSURE_ROOT");
-    check(output && *output, "WVD_CLOSURE_ROOT_REQUIRED");
-    const auto directory = std::filesystem::path(output) / "ownership-bundle";
+    const auto output = wvd_test_output();
+    const auto directory = output / "ownership-bundle";
     check(!std::filesystem::exists(directory), "OWNERSHIP_OUTPUT_ALREADY_EXISTS");
     const auto source = std::filesystem::absolute(source_path);
     recognition::Bundle bundle{directory, "ownership-census", {}};
@@ -43,7 +43,7 @@ inline int memory_owner_census(const char *source_path, const char *frame_path) 
     logging.memory = true;
     auto service = std::make_shared<recognition::Service>(bundle, games::vision::native_handlers(
         read("packs/wvd/manifest.json").value("aliases", J::object()), "zh-Hant"),
-        std::shared_ptr<recognition::MatchBudget>{}, std::filesystem::path(output) / "recognition-memory.log", 1, 1, logging);
+        std::shared_ptr<recognition::MatchBudget>{}, output / "recognition-memory.log", 1, 1, logging);
     std::weak_ptr<const platform::BundleLease> weak_lease = service->bundle().lease;
     report["samples"].push_back({{"phase", "service_ready"}, {"memory", sample()}, {"owners", service->ownership_snapshot()}});
     auto image = cv::imread(frame_path, cv::IMREAD_COLOR);
@@ -71,7 +71,7 @@ inline int memory_owner_census(const char *source_path, const char *frame_path) 
     frame.raw_bgr.reset();
     image.release();
     report["samples"].push_back({{"phase", "test_frames_released"}, {"memory", sample()}});
-    std::ofstream(std::filesystem::path(output) / "memory-owner-census.json") << report.dump(2);
+    std::ofstream(output / "memory-owner-census.json") << report.dump(2);
     check(weak_lease.expired() && after[0].live + 1 == live_before[0].live &&
         after[1].live + 1 == live_before[1].live, "OWNERSHIP_RELEASE_MUST_REMOVE_SERVICE_MODEL_AND_PINNED_COPY");
     std::cout << "memory owners: pinned file bytes accounted exactly, one real zh-Hant OCR ready/released, lifetime and owner boundary evidence PASS\n";

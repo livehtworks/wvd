@@ -1,3 +1,4 @@
+#include "test_output.hpp"
 #include "runtime/native_run_coordinator.hpp"
 #include "devices/adb_failure.hpp"
 #include "platform/windows/file_digest.hpp"
@@ -96,7 +97,7 @@ int main(int argc, char **argv) {
             return recent_frames_contract::run(std::filesystem::absolute(argv[2]));
         if (argc == 3 && std::string(argv[1]) == "--recent-frame-reopen")
             return recent_frames_contract::reopen(std::filesystem::absolute(argv[2]));
-        const auto data_root = std::filesystem::temp_directory_path() /
+        const auto data_root = wvd_test_output() /
             ("wvd-native-coordinator-" + wvd::platform::unique_id());
         std::filesystem::create_directories(data_root);
         if (argc == 2 && std::string(argv[1]) == "--diagnostic-identity") {

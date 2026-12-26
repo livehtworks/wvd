@@ -1,3 +1,4 @@
+#include "test_output.hpp"
 #include "games/wvd/combat/strategy.hpp"
 #include "games/wvd/combat/selection_diagnostics.hpp"
 #include "games/wvd/state.hpp"
@@ -177,7 +178,7 @@ int main(int argc, char **argv) {
         }
         const std::filesystem::path source = argv[1];
         const auto before = platform::file_sha256(source);
-        const auto root = std::filesystem::absolute(".local") /
+        const auto root = wvd_test_output() /
             ("strategy-frequency-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         std::filesystem::create_directories(root);
         std::filesystem::copy_file(source, root / "profile.json");

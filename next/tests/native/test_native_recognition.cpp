@@ -1,3 +1,4 @@
+#include "test_output.hpp"
 #include "recognition/service.hpp"
 #include "platform/windows/file_digest.hpp"
 #include "bundle_lease_cases.hpp"
@@ -82,7 +83,7 @@ int main(int argc, char **argv) {
             if (budget.stats().active_matches != 1)
                 throw std::runtime_error("BUDGET_ACTIVE_COUNT_INVALID");
         }
-        directory = fs::temp_directory_path() /
+        directory = wvd_test_output() /
             ("wvd-native-recognition-" + std::to_string(GetCurrentProcessId()));
         if (fs::exists(directory)) throw std::runtime_error("SAMPLE_DIRECTORY_EXISTS");
         fs::create_directory(directory);

@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-test('巨人悬赏：第三章任务选取与独立循环设置', async ({ page, request }) => {
+test('巨人悬赏：第三章任务选取与独立循环设置', async ({ page, request }, info) => {
   expect(process.env.WVD_STRATEGY_ISOLATED).toBe('1');
   const base = 'http://127.0.0.1:18758';
   const blocked: string[] = [];
@@ -38,7 +38,7 @@ test('巨人悬赏：第三章任务选取与独立循环设置', async ({ page,
   await page.reload();
   await expect(page.getByRole('combobox', { name: '任务目标', exact: true })).toHaveValue('GiantBounty');
   await expect(page.getByRole('combobox', { name: '循环模式', exact: true })).toBeVisible();
-  await page.screenshot({ path: 'test-results/giant-bounty-task.png', fullPage: true });
+  await page.screenshot({ path: info.outputPath('giant-bounty-task.png'), fullPage: true });
   expect(blocked).toEqual([]);
 });
 

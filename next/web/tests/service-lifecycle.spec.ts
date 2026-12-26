@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-test("退出工具保留取消后的草稿，确认后关闭真实后台", async ({ page, request }) => {
+test("退出工具保留取消后的草稿，确认后关闭真实后台", async ({ page, request }, info) => {
   const identity = await (await request.get("/api/v1/service")).json();
   // 本用例会退出服务，只接受明确隔离的目录，不能误操作正式后台。
   expect(String(identity.data_root)).toContain("service-lifecycle-ui-");
@@ -22,7 +22,7 @@ test("退出工具保留取消后的草稿，确认后关闭真实后台", async
   await expect(page.getByText("退出请求已接收", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "开始任务", exact: true })).toHaveCount(0);
   await expect(exit).toBeDisabled();
-  await page.screenshot({ path: "../.local/service-lifecycle-ui-20261001/exit-confirmed.png" });
+  await page.screenshot({ path: info.outputPath("exit-confirmed.png") });
   await expect.poll(async () => {
     try { return (await request.get("/api/v1/service", { timeout: 1000 })).ok(); }
     catch { return false; }

@@ -182,13 +182,20 @@ class ContractArtifactLifecycle(unittest.TestCase):
         self.assertEqual(json.loads(target.read_text(encoding="utf-8")), {"state": "prepared"})
         self.assertEqual(list(self.output.glob("*.tmp")), [])
 
+    def test_output_cannot_scatter_in_project_or_nest_in_business_data(self):
+        for path in (self.next / ".local/loose", self.next / ".local/data/probe",
+                     self.next / ".local/tmp/sub/nested", self.root / "outside"):
+            with self.subTest(path=path), self.assertRaisesRegex(RuntimeError, "NEW_ISOLATED_ROOT"):
+                run_contracts.execute(set(), path)
+            self.assertFalse(path.exists())
+
     def test_execute_success_moves_exclusive_root_and_leaves_sibling(self):
         native = self.next / "native"
         native.mkdir()
         (native / "CMakeLists.txt").write_text("# no native targets")
         sibling = self.output / "sentinel"
         sibling.write_bytes(b"untouched")
-        output = self.next / ".local/verify"
+        output = self.next / ".local/tmp/verify"
         (self.root / ".gitignore").write_text("next/.local/\n", encoding="utf-8")
         subprocess.run(["git", "init", "--quiet"], cwd=self.root, check=True)
         subprocess.run(["git", "add", "next/native"], cwd=self.root, check=True)
@@ -233,7 +240,7 @@ class ContractArtifactLifecycle(unittest.TestCase):
         git("init"); git("config", "user.name", "fixture")
         git("config", "user.email", "fixture@example.invalid")
         git("add", "next/native"); git("commit", "-m", "isolated inputs")
-        output = self.next / ".local/execute"
+        output = self.next / ".local/tmp/execute"
         finish = run_contracts.finish_contract_artifacts
         identity = package_functional.source_identity
         calls = 0

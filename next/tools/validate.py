@@ -11,12 +11,20 @@ from resource_generation import _identity, retire_output
 from tool_environment import checked_directory
 
 
-def validate(selected):
+def validate(selected, playwright=None):
     parent = checked_directory(ROOT, ".local/tmp")
-    scratch = Path(tempfile.mkdtemp(prefix="wvd-native-", dir=parent))
+    scratch = Path(tempfile.mkdtemp(prefix="wvd-test-", dir=parent))
     owner = _identity(scratch)
     try:
-        validate_cases(selected, scratch)
+        if playwright is not None:
+            if not playwright or any(arg.split("=")[0] in {
+                    "--output", "--config", "-c", "--reporter", "--last-failed", "--last-failed-file",
+                    "--trace-dir", "--update-snapshots", "-u"} for arg in playwright):
+                raise RuntimeError("PLAYWRIGHT_SCOPED_ARGUMENTS_REQUIRED")
+            run("playwright", ["node", "node_modules/@playwright/test/cli.js", "test", *playwright],
+                cwd=ROOT / "web", scratch=scratch)
+        else:
+            validate_cases(selected, scratch)
     finally:
         retire_output(scratch, owner)
 
@@ -58,12 +66,14 @@ if __name__ == "__main__":
     group.add_argument("--all", action="store_true", help="Run the complete existing offline acceptance suite")
     group.add_argument("--case", action="append", choices=["native-" + name for name in
         ("flow", "devices", "capture", "author", "coordinator", "application", "recognition", "ocr")])
+    group.add_argument("--playwright", nargs=argparse.REMAINDER,
+                       help="Run scoped Playwright checks in disposable output, e.g. --playwright --list")
     options = parser.parse_args()
-    if not options.all and not options.case:
+    if not options.all and not options.case and options.playwright is None:
         parser.print_help()
         sys.exit(0)
     try:
-        validate("all" if options.all else options.case)
+        validate("all" if options.all else options.case, options.playwright)
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         print(str(error), file=sys.stderr)
         sys.exit(1)

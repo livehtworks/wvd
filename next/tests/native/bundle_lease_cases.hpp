@@ -4,6 +4,7 @@
 #define NOMINMAX
 #endif
 
+#include "test_output.hpp"
 #include "platform/windows/bundle_lease.hpp"
 #include "platform/windows/file_digest.hpp"
 #include <filesystem>
@@ -30,7 +31,7 @@ void expect_error(Action action, const char *code) {
 }
 struct Directory {
     std::filesystem::path path;
-    Directory() : path(std::filesystem::temp_directory_path() /
+    Directory() : path(wvd_test_output() /
         ("wvd-bundle-lease-" + std::to_string(GetCurrentProcessId()) + "-" +
          std::to_string(GetTickCount64()))) {
         if (!std::filesystem::create_directory(path))

@@ -39,9 +39,14 @@ def run(name, command, cwd=ROOT, timeout_seconds=1200, *, scratch=None):
     from tool_environment import checked_directory
     environment = tool_environment(ROOT)
     if scratch is None:
+        environment.pop("WVD_CLOSURE_ROOT", None)
         folder = Path(tempfile.mkdtemp(prefix="wvd-build-", dir=checked_directory(ROOT, ".local/logs")))
     else:
-        folder = checked_directory(ROOT, Path(scratch).relative_to(ROOT) / "logs")
+        scratch = Path(scratch)
+        if scratch.parent != ROOT / ".local/tmp" or not scratch.is_dir():
+            raise RuntimeError("TEST_OUTPUT_OUTSIDE_SCRATCH")
+        folder = checked_directory(ROOT, scratch.relative_to(ROOT) / "logs")
+        environment["WVD_CLOSURE_ROOT"] = str(scratch)
     owner = _identity(folder)
     log = folder / (name + ".log")
     temp = folder / "tmp"

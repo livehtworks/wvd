@@ -1,3 +1,4 @@
+#include "test_output.hpp"
 #include "workflow/serialization.hpp"
 #include "app/application.hpp"
 #include "games/wvd/tasks/public_step_scope.hpp"
@@ -837,10 +838,9 @@ int resource_application_batch(const std::filesystem::path &pack, const std::fil
 }
 int closure_application(const std::filesystem::path &pack, const std::filesystem::path &quests) {
     using A = wvd::app::ApplicationAssemblyTestAccess;
-    const auto *configured = std::getenv("WVD_CLOSURE_ROOT");
-    require_closure(configured && *configured, "WVD_CLOSURE_ROOT_REQUIRED");
+    const auto configured = wvd_test_output();
     // 资源缓存本身包含完整哈希及 UUID；缩短隔离目录，避免 Windows MAX_PATH。
-    const auto root = std::filesystem::path(configured) / ("app-" + wvd::platform::unique_id().substr(0, 8));
+    const auto root = configured / ("app-" + wvd::platform::unique_id().substr(0, 8));
     std::filesystem::create_directories(root);
     const auto sentinel = root / "preexisting.log";
     { std::ofstream out(sentinel); out << "must-not-change"; }
@@ -1530,9 +1530,7 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (argc == 5 && std::string(argv[1]) == "--combat-editor") {
-            const auto isolated = std::getenv("WVD_COMBAT_TEST_ROOT");
-            if (!isolated) throw std::runtime_error("WVD_COMBAT_TEST_ROOT_REQUIRED");
-            const auto root = std::filesystem::absolute(isolated);
+            const auto root = wvd_test_output() / "combat-editor";
             if (std::filesystem::exists(root)) throw std::runtime_error("COMBAT_TEST_ROOT_MUST_BE_FRESH");
             std::filesystem::create_directories(root);
             std::filesystem::copy_file(argv[4], root / "profile.json");
@@ -1575,7 +1573,7 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (argc == 4 && std::string(argv[1]) == "--logging-profile") {
-            const auto root = std::filesystem::temp_directory_path() /
+            const auto root = wvd_test_output() /
                 ("wvd-logging-profile-" + wvd::platform::unique_id());
             auto backend = std::make_shared<OfflineConnection>(std::filesystem::absolute(argv[2]));
             wvd::app::Application application({root, std::filesystem::absolute(argv[2]), {},
@@ -1611,7 +1609,7 @@ int main(int argc, char **argv) {
         }
         if (argc == 6 && std::string(argv[1]) == "--critical-author-entry") {
             // 输入为原保存文档/配置的只读副本；仅运行真实装配/发布准备，不 start Session。
-            const auto root = std::filesystem::temp_directory_path() / ("wvd-author-entry-" + wvd::platform::unique_id());
+            const auto root = wvd_test_output() / ("wvd-author-entry-" + wvd::platform::unique_id());
             std::filesystem::create_directories(root / "workflows");
             std::ifstream original(argv[4]), profile(argv[5]);
             const auto document = J::parse(original), stored = J::parse(profile);
@@ -1674,7 +1672,7 @@ int main(int argc, char **argv) {
         if (argc != 3) throw std::runtime_error("PACK_AND_QUEST_PATH_REQUIRED");
         const auto pack = std::filesystem::absolute(argv[1]);
         const auto quests = std::filesystem::absolute(argv[2]);
-        const auto data = std::filesystem::temp_directory_path() /
+        const auto data = wvd_test_output() /
             ("wvd-native-product-" + wvd::platform::unique_id());
         auto backend = std::make_shared<OfflineConnection>(pack);
         const J document{{"schema", 1},

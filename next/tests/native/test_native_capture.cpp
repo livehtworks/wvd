@@ -1,3 +1,4 @@
+#include "test_output.hpp"
 #include "devices/mumu_capture.hpp"
 #include <windows.h>
 #include <chrono>
@@ -25,7 +26,7 @@ int wmain(int argc, wchar_t **argv) {
     try {
         if (argc != 2) throw std::runtime_error("CAPTURE_HELPER_PATH_REQUIRED");
         const auto helper = std::filesystem::absolute(argv[1]);
-        const auto root = std::filesystem::temp_directory_path() /
+        const auto root = wvd_test_output() /
             (L"wvd-native-capture-stall-" + std::to_wstring(GetCurrentProcessId()));
         std::filesystem::create_directories(root);
         const auto marker = root / L"capture-stall.pid";
@@ -35,7 +36,8 @@ int wmain(int argc, wchar_t **argv) {
             bool failed = false;
             try { (void)client.capture(std::chrono::milliseconds{500}); }
             catch (const std::runtime_error &error) {
-                failed = std::string(error.what()) == "MUMU_CAPTURE_TIMEOUT";
+                if (std::string(error.what()) != "MUMU_CAPTURE_TIMEOUT") throw;
+                failed = true;
             }
             if (!failed || client.generation() != generation)
                 throw std::runtime_error("CAPTURE_STALL_NOT_ISOLATED");

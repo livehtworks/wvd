@@ -334,8 +334,8 @@ def finish_contract_artifacts(output, receipt):
 
 def execute(modules, output):
     output = Path(os.path.abspath(output))
-    if output.exists() or not output.is_relative_to(ROOT / ".local"):
-        raise RuntimeError("NEW_ISOLATED_ROOT_UNDER_NEXT_LOCAL_REQUIRED")
+    if os.path.lexists(output) or output.parent != ROOT / ".local/tmp":
+        raise RuntimeError("NEW_ISOLATED_ROOT_UNDER_NEXT_LOCAL_TMP_REQUIRED")
     ancestor = output.parent
     while not os.path.lexists(ancestor):
         ancestor = ancestor.parent

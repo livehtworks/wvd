@@ -1,3 +1,4 @@
+#include "test_output.hpp"
 #include "games/wvd/tasks/author_workflow.hpp"
 #include "games/wvd/tasks/native_program.hpp"
 #include "workflow/serialization.hpp"
@@ -273,8 +274,8 @@ struct Driver {
     }
     void finish() { until([&] { return terminal(); }); }
     void evidence(const char *id) {
-        const auto *root = std::getenv("WVD_CLOSURE_ROOT"); check(root && *root, "WVD_CLOSURE_ROOT_REQUIRED");
-        std::ofstream(std::filesystem::path(root) / (std::string(id) + ".json")) << J{
+        const auto root = wvd_test_output();
+        std::ofstream(root / (std::string(id) + ".json")) << J{
             {"scope", "formal factory + FlowExecutor; controlled semantic observations; no real images/device"},
             {"inputs", ports.inputs}, {"trace", trace}, {"progress", executor.progress_snapshot()},
             {"business", ports.business.summary()}, {"terminal_code", last.code}, {"terminal_state", int(last.state)}}.dump(2);
@@ -1339,7 +1340,7 @@ int run_author_cases(int argc, char **argv) {
             ocr_graph.observe("Entry",J{{"mode","combat_resource_error"}},{"Terminal"});
             const auto ocr_compiled=ocr_graph.finish();
             bool missing=false;
-            try { (void)games::tasks::publish_native(ocr_compiled,bundle,std::filesystem::absolute(".local")/
+            try { (void)games::tasks::publish_native(ocr_compiled,bundle,wvd_test_output()/
                 ("implicit-model-reject-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())),J::object(),J::object()); }
             catch(const std::exception &error) {
                 missing=std::string(error.what()).starts_with("NATIVE_OCR_MODEL_MISSING_OR_UNLOCKED:");
@@ -1489,7 +1490,7 @@ int run_author_cases(int argc, char **argv) {
             recognition::Bundle bundle{root, lease->revision(), {}};
             bundle.lease = lease;
             for (const auto &[path, hash] : lease->manifest()) bundle.files.push_back({path, hash});
-            bundle.snapshot_parent = std::filesystem::temp_directory_path() / ("wvd-combat-phase-" + platform::unique_id());
+            bundle.snapshot_parent = wvd_test_output() / ("wvd-combat-phase-" + platform::unique_id());
             recognition::Service service(bundle, games::vision::native_handlers(identity.at("aliases"), "zh-Hant",
                 games::recovery::DialoguePolicy::Default, false));
             if (std::string(argv[1]) == "--revival-cancel-revoked") {
@@ -1579,7 +1580,7 @@ int run_author_cases(int argc, char **argv) {
             games::tasks::localize_task_assets(phase_flow, read("resources/authoring/semantic-assets.json"), "zh-Hant");
             auto no_models = bundle;
             std::erase_if(no_models.files, [](const auto &file) { return file.relative_path.ends_with(".onnx"); });
-            const auto destination = std::filesystem::temp_directory_path() / ("wvd-phase-missing-model-" + platform::unique_id());
+            const auto destination = wvd_test_output() / ("wvd-phase-missing-model-" + platform::unique_id());
             bool rejected{};
             try { games::tasks::publish_native(phase_flow, no_models, destination, identity.at("aliases"), J::object()); }
             catch (const std::exception &error) {
@@ -1598,7 +1599,7 @@ int run_author_cases(int argc, char **argv) {
             recognition::Bundle bundle{root, lease->revision(), {}};
             bundle.lease = lease;
             for (const auto &[path, hash] : lease->manifest()) bundle.files.push_back({path, hash});
-            bundle.snapshot_parent = std::filesystem::temp_directory_path() / ("wvd-inn-exit-" + platform::unique_id());
+            bundle.snapshot_parent = wvd_test_output() / ("wvd-inn-exit-" + platform::unique_id());
             recognition::Service service(bundle, games::vision::native_handlers(identity.at("aliases"), "zh-Hant",
                 games::recovery::DialoguePolicy::Default, false));
             const auto inn = games::supply::rest_at_inn(false, true);
@@ -1651,7 +1652,7 @@ int run_author_cases(int argc, char **argv) {
             recognition::Bundle bundle{root, lease->revision(), {}};
             bundle.lease = lease;
             for (const auto &[path, hash] : lease->manifest()) bundle.files.push_back({path, hash});
-            bundle.snapshot_parent = std::filesystem::temp_directory_path() / ("wvd-condition-depth-" + platform::unique_id());
+            bundle.snapshot_parent = wvd_test_output() / ("wvd-condition-depth-" + platform::unique_id());
             recognition::Service service(bundle, games::vision::native_handlers(identity.at("aliases"), "zh-Hant",
                 games::recovery::DialoguePolicy::Default, false));
             const auto pixels = cv::imread(argv[3]);
@@ -1701,7 +1702,7 @@ int run_author_cases(int argc, char **argv) {
             using O = contracts::RecognitionOutcome;
             const auto metadata = read((std::filesystem::path(argv[2]) / "manifest.json").string().c_str());
             recognition::Bundle bundle{platform::extended_path(argv[5]), metadata.at("revision"), {}};
-            bundle.snapshot_parent = std::filesystem::temp_directory_path() / ("wvd-reentry-frames-" + platform::unique_id());
+            bundle.snapshot_parent = wvd_test_output() / ("wvd-reentry-frames-" + platform::unique_id());
             for (const auto &row : metadata.at("files")) bundle.files.push_back({row.at("path"), row.at("sha256")});
             recognition::Service service(bundle, games::vision::native_handlers(metadata.value("aliases", J::object()), "zh-Hant"));
             contracts::FrameEnvelope frame;
@@ -2000,9 +2001,8 @@ int run_author_cases(int argc, char **argv) {
             return 0;
         }
         if (argc == 2 && std::string(argv[1]) == "--combat-diagnostic-drive") {
-            const auto *root = std::getenv("WVD_CLOSURE_ROOT");
-            closure::check(root && *root, "WVD_CLOSURE_ROOT_REQUIRED");
-            return combat_diagnostic_drive(std::filesystem::path(root) / "combat-drive");
+            const auto root = wvd_test_output();
+            return combat_diagnostic_drive(root / "combat-drive");
         }
         if (argc == 3 && std::string(argv[1]) == "--combat-animation-wait") {
             using namespace closure;
@@ -2522,7 +2522,7 @@ int run_author_cases(int argc, char **argv) {
             for (const auto &command : unavailable.ports.commands)
                 check(command.x != 850 && command.click_pair_interval_ms == 0, "UNAVAILABLE_SKILL_ENABLED_AUTO");
 
-            const auto root = std::filesystem::absolute(".local") /
+            const auto root = wvd_test_output() /
                 ("combat-action-frames-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
             storage::RunStore store(root / "runs", "isolated", 1, J{{"engine_kind", "wvd_native"}});
             contracts::FrameEnvelope frame;
@@ -2687,7 +2687,7 @@ int run_author_cases(int argc, char **argv) {
             for (const auto &row : manifest.at("files")) source_bundle.files.push_back({row.at("path"), row.at("sha256")});
             const auto aliases = manifest.value("aliases", J::object());
             // 源目录还含清单/说明，不是发布快照；复制实际所需素材到独立且可丢弃的目录。
-            recognition::Bundle bundle{std::filesystem::absolute(".local") /
+            recognition::Bundle bundle{wvd_test_output() /
                 ("language-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())),
                 source_bundle.revision, {}};
             for (const auto *name : {"retry", "network_retry_zh_hant", "next"}) {
@@ -2852,7 +2852,7 @@ int run_author_cases(int argc, char **argv) {
             const auto manifest = closure::read("packs/wvd/manifest.json");
             recognition::Bundle source{std::filesystem::absolute("packs/wvd"), manifest.at("revision"), {}};
             for (const auto &row : manifest.at("files")) source.files.push_back({row.at("path"), row.at("sha256")});
-            recognition::Bundle sample{std::filesystem::absolute(".local") /
+            recognition::Bundle sample{wvd_test_output() /
                 ("network-layouts-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())), source.revision, {}};
             for (const auto *name : {"network_error_zh_hant", "network_retry_zh_hant", "retry"}) {
                 const auto selected = games::vision::resolve_image_source(source, manifest.value("aliases", J::object()), name);
@@ -3170,7 +3170,7 @@ int run_author_cases(int argc, char **argv) {
             const auto manifest = closure::read("packs/wvd/manifest.json");
             recognition::Bundle source{std::filesystem::absolute("packs/wvd"), manifest.at("revision"), {}};
             for (const auto &member : manifest.at("files")) source.files.push_back({member.at("path"), member.at("sha256")});
-            const auto root = std::filesystem::absolute(".local") /
+            const auto root = wvd_test_output() /
                 ("inn-frame-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
             recognition::Bundle sample{root, source.revision, {}};
             std::set<std::string> copied;
@@ -3363,7 +3363,7 @@ int run_author_cases(int argc, char **argv) {
             for (const auto &member : manifest.at("files"))
                 source.files.push_back({member.at("path").get<std::string>(), member.at("sha256").get<std::string>()});
             // 源包目录还含manifest；识别服务只接受闭合成员集合，按实际配方复制到隔离目录。
-            wvd::recognition::Bundle bundle{std::filesystem::absolute(".local") /
+            wvd::recognition::Bundle bundle{wvd_test_output() /
                 ("roi-recorded-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())), source.revision, {}};
             std::set<std::string> copied;
             std::function<void(const J &)> collect = [&](const J &value) {
@@ -3459,7 +3459,7 @@ int run_author_cases(int argc, char **argv) {
                 throw std::runtime_error("BOUNTY_LOADED_PAGE_GUARD_MISSING");
             const auto page = library.resource_condition("guild.bounties.page", "zh-Hant",
                 wvd::authoring::ResourceUse::Observation);
-            const auto probe_root = std::filesystem::absolute(".local") /
+            const auto probe_root = wvd_test_output() /
                 ("bounty-probe-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
             std::filesystem::create_directories(probe_root / "image");
             wvd::recognition::Bundle bundle{probe_root, "bounty-focused", {}};
@@ -3515,7 +3515,7 @@ int run_author_cases(int argc, char **argv) {
                     platform::file_sha256(file.path())});
             }
             const auto aliases = manifest.value("aliases", J::object());
-            recognition::Bundle bundle{std::filesystem::absolute(".local") /
+            recognition::Bundle bundle{wvd_test_output() /
                 ("movement-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())), source.revision, {}};
             for (const auto &selected : source.files) {
                 const auto relative = platform::path_from_utf8(selected.relative_path);
@@ -3849,7 +3849,7 @@ int run_author_cases(int argc, char **argv) {
             const auto image = cv::imread(argv[2], cv::IMREAD_COLOR);
             if (image.empty() || image.cols != 900 || image.rows != 1600)
                 throw std::runtime_error("TEMPORAL_FRAME_INVALID");
-            const auto root = std::filesystem::absolute(".local") /
+            const auto root = wvd_test_output() /
                 ("temporal-probe-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
             const std::string member = "image/inn_leave_zh_hant.png";
             std::filesystem::create_directories(root / "image");
@@ -4033,7 +4033,7 @@ int run_author_cases(int argc, char **argv) {
                 manifest.at("revision"), {}};
             for (const auto &member : manifest.at("files"))
                 bundle.files.push_back({member.at("path"), member.at("sha256")});
-            const auto sample_root = std::filesystem::absolute(".local") /
+            const auto sample_root = wvd_test_output() /
                 ("test-harken-story-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
             wvd::recognition::Bundle sample_bundle{sample_root, bundle.revision, {}};
             std::set<std::string> copied;
@@ -4086,7 +4086,7 @@ int run_author_cases(int argc, char **argv) {
             std::cout << (skill_sample ? "recorded skill detail: level 1/5 Hit, selected 3 Hit, selected 5 NoHit\n"
                           : network_sample ? "recorded network popup: prompt Hit, retry Hit, await event connected\n"
                                         : "recorded harken story: story Hit, city NoHit, return post Hit\n");
-            if (sample_root.parent_path() != std::filesystem::absolute(".local"))
+            if (sample_root.parent_path() != wvd_test_output())
                 throw std::runtime_error("HARKEN_STORY_TEST_PATH_INVALID");
             std::filesystem::remove_all(sample_root);
         }
@@ -4294,7 +4294,7 @@ int run_author_cases(int argc, char **argv) {
             common_ready.find("harken_floor_return_zh_hant") == std::string::npos)
             throw std::runtime_error("HARKEN_COMMON_HANDOFF_MISSING");
         const auto original = std::filesystem::absolute("packs/wvd");
-        const auto test_root = std::filesystem::absolute(".local") /
+        const auto test_root = wvd_test_output() /
             ("test-worldmap-publication-" + std::to_string(
                 std::chrono::steady_clock::now().time_since_epoch().count()));
         const auto source = test_root / "source";
@@ -4317,7 +4317,7 @@ int run_author_cases(int argc, char **argv) {
                 throw std::runtime_error("ZH_WORLDMAP_PUBLICATION_INVALID");
         }
         if (std::filesystem::weakly_canonical(test_root.parent_path()) !=
-            std::filesystem::weakly_canonical(std::filesystem::absolute(".local")))
+            std::filesystem::weakly_canonical(wvd_test_output()))
             throw std::runtime_error("ZH_WORLDMAP_TEST_PATH_INVALID");
         std::filesystem::remove_all(test_root);
         auto report = wvd::games::tasks::visit_bounty_board(

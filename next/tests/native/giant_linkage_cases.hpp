@@ -4,8 +4,7 @@ namespace closure {
 // Only semantic screens and device delivery are scripted. Factories, state,
 // confirmations, strategy rows, public calls and FlowExecutor remain production code.
 inline int giant_linkage(const char *profile_path, const char *saved_public_root = nullptr, bool recovery_audit = false) {
-    const auto *output = std::getenv("WVD_CLOSURE_ROOT");
-    check(output && *output, "WVD_CLOSURE_ROOT_REQUIRED");
+    const auto output = wvd_test_output();
     const auto stored = read(profile_path);
     auto profile = stored.at("values");
     profile["FARM_TARGET"] = "GiantBounty";
@@ -413,7 +412,7 @@ inline int giant_linkage(const char *profile_path, const char *saved_public_root
             } else if (driver.last.state != runtime::TickState::Progress && driver.last.state != runtime::TickState::Waiting) break;
         }
         const auto summary = state.summary();
-        std::ofstream(std::filesystem::path(output) / ("giant-linkage-" + scenario + ".json")) << J{
+        std::ofstream(output / ("giant-linkage-" + scenario + ".json")) << J{
             {"scope", "complete three-unit bounty factory; device and semantic leaves isolated"},
             {"profile_sha256", platform::file_sha256(profile_path)}, {"strategy_rows_preserved", profile.at("STRATEGY")},
             {"public_library", saved_public_root ? "recorded_saved_definitions" : "author_source"},
@@ -424,7 +423,7 @@ inline int giant_linkage(const char *profile_path, const char *saved_public_root
             {"return_battle_entries", return_battles}, {"harken_menu_dismissed", harken_dismissed},
             {"revival_inputs", resumes}, {"target_attempt", context_attempts}}.dump(2);
         if (recovery_audit) {
-            std::ofstream(std::filesystem::path(output) / (scenario + "-recovery.json")) << J{
+            std::ofstream(output / (scenario + "-recovery.json")) << J{
                 {"checkpoint", recovery_points.at(scenario).first}, {"screen", recovery_points.at(scenario).second},
                 {"triggered", audited_recovery}, {"before", recovery_before}, {"after", recovery_after},
                 {"final", summary}, {"leap_submissions", leap_submissions}}.dump(2);
@@ -477,7 +476,7 @@ inline int giant_linkage(const char *profile_path, const char *saved_public_root
       }
     }
     if (recovery_audit) {
-        std::ofstream(std::filesystem::path(output) / "recovery-audit.json") << J{
+        std::ofstream(output / "recovery-audit.json") << J{
             {"cases", scenarios}, {"failures", failures}, {"passed", failures.empty()}}.dump(2);
         check(failures.empty(), "GIANT_RECOVERY_AUDIT_FAILED:" + std::to_string(failures.size()));
         return 0;

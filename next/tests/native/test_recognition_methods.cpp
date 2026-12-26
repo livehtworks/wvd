@@ -1,3 +1,4 @@
+#include "test_output.hpp"
 #include "authoring/semantic_assets.hpp"
 #include "games/wvd/tasks/author_workflow.hpp"
 #include "games/wvd/tasks/native_publisher.hpp"
@@ -65,7 +66,7 @@ int main(int argc, char **argv) {
         click_document["nodes"][0]["parameters"]["target"] = unsafe;
         rejects([&] { games::tasks::compile_author_workflow(click_document); }, "OCR_POSITION_REQUIRES_EXACT_UNIQUE");
 
-        const auto root = std::filesystem::absolute(".local") /
+        const auto root = wvd_test_output() /
             ("recognition-methods-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         recognition::Bundle bundle{root / "bundle", "methods-check", {}};
         const auto models = read("resources/recognition/ocr-models.json").at("models");

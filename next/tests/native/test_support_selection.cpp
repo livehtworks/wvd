@@ -1,3 +1,4 @@
+#include "test_output.hpp"
 #include "games/wvd/combat/turn.hpp"
 #include "games/wvd/tasks/public_flow_library.hpp"
 #include "games/wvd/tasks/public_step_scope.hpp"
@@ -23,7 +24,7 @@ J read(const char *file) { std::ifstream in(file); return J::parse(in); }
 int main(int argc, char **argv) {
     try {
         if (argc >= 4 && argc % 2 == 0 && std::string(argv[1]) == "--skill-menu-frames") {
-            const auto root = std::filesystem::temp_directory_path() / ("wvd-skill-menu-" + platform::unique_id());
+            const auto root = wvd_test_output() / ("wvd-skill-menu-" + platform::unique_id());
             std::filesystem::create_directories(root);
             std::filesystem::copy_file(argv[2], root / "frame.png");
             recognition::Service service({root, "recorded-menu", {{"frame.png", platform::file_sha256(root / "frame.png")}}},
@@ -62,7 +63,7 @@ int main(int argc, char **argv) {
         }
         if (argc == 3 && std::string(argv[1]) == "--harken-menu") {
             const auto manifest = read("packs/wvd/manifest.json");
-            const auto root = std::filesystem::temp_directory_path() / ("wvd-harken-frame-" + platform::unique_id());
+            const auto root = wvd_test_output() / ("wvd-harken-frame-" + platform::unique_id());
             recognition::Bundle bundle{root, manifest.at("revision"), {}};
             const auto copy = [&](const std::filesystem::path &source, const std::string &relative, const std::string &hash) {
                 const auto target = root / relative;
@@ -100,7 +101,7 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (argc == 5 && std::string(argv[1]) == "--disabled-skills") {
-            const auto root = std::filesystem::temp_directory_path() / ("wvd-skill-" + platform::unique_id());
+            const auto root = wvd_test_output() / ("wvd-skill-" + platform::unique_id());
             std::filesystem::create_directories(root);
             std::filesystem::copy_file(argv[2], root / "frame.png");
             recognition::Service service({root, "recorded-menu", {{"frame.png", platform::file_sha256(root / "frame.png")}}},
@@ -175,7 +176,7 @@ int main(int argc, char **argv) {
         const auto aliases = manifest.value("aliases", J::object());
         recognition::Bundle source{std::filesystem::absolute("packs/wvd"), manifest.at("revision"), {}};
         for (const auto &row : manifest.at("files")) source.files.push_back({row.at("path"), row.at("sha256")});
-        const auto root = std::filesystem::absolute(".local") / ("support-check-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        const auto root = wvd_test_output() / ("support-check-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         recognition::Bundle bundle{root / "bundle", source.revision, {}};
         std::set<std::string> copied;
         for (const auto &name : flow.images) {
